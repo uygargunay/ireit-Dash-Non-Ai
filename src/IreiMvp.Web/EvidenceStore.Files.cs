@@ -164,7 +164,9 @@ public sealed partial class EvidenceStore
     {
         var u = Actor(s, actor); NeedAdmin(u); var v = Version(s, u, version); var d = Document(s, u, v.DocumentId); var t = Tenant(s, u, d.TenantId);
         if (v.DeletedAt is not null) return true;
-        if (!input.Authorized || !input.BackupAndRetrievalReviewed || string.IsNullOrWhiteSpace(input.Reason) || !t.Policy.BackupReviewed || string.IsNullOrWhiteSpace(t.Policy.AgreementReference)) throw new InvalidDataException("Deletion requires documented policy authority, reason and backup/retrieval review.");
+        if (!input.Authorized || !input.BackupAndRetrievalReviewed || string.IsNullOrWhiteSpace(input.Reason)) throw new InvalidDataException("Enter a deletion reason and confirm authority and backup/retrieval review.");
+        if (string.IsNullOrWhiteSpace(t.Policy.AgreementReference)) throw new InvalidDataException("Enter the agreement reference under Administration > Source custody and retention agreement.");
+        if (!t.Policy.BackupReviewed) throw new InvalidDataException("Record the backup and deletion obligations review under Administration > Source custody and retention agreement.");
         if (s.Facts.Any(f => f.DocumentVersionId == v.Id && f.Status == "Verified" && !s.Snapshots.Any(snap => snap.Facts.Any(saved => saved.Id == f.Id)))) throw new InvalidDataException("Freeze the latest verified factual records before deleting their temporary source copy.");
         if (s.Snapshots.Any(snap => snap.Manifest.Any(m => m.Id == v.Id)) && (!t.Policy.ClientPreservesExactVersions || string.IsNullOrWhiteSpace(t.Policy.ClientSourceLocation))) throw new InvalidDataException("Preserve and document exact-version client retrieval before deleting snapshot evidence.");
         v.DeletedAt = DateTimeOffset.UtcNow; v.Retention = "Deleted temporary copy";

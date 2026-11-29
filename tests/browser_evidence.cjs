@@ -105,6 +105,14 @@ function otp(secret, offset = 0) {
  await admin.locator('[data-tab=documents]').click();await admin.locator('#upload-main').click();
  await admin.locator('#upload-files').setInputFiles({name:'browser-portfolio.csv',mimeType:'text/csv',buffer:Buffer.from('Metric,2026-2027\nTOTAL REVENUE,1000\nTOTAL OPERATING EXPENSES,600\nANNUAL DEBT SERVICE,200\nCLOSING RESERVE,50\nTOTAL UNITS,10\n')});
  await admin.locator('#upload-form input[name=confirmedNoPersonalData]').check();await admin.locator('#start-upload').click();await admin.waitForFunction(()=>document.getElementById('upload-error').textContent.includes('Receipts saved'));await admin.locator('#upload-dialog [data-close]').click();
+ await admin.locator('#select-visible-files').check();
+ await admin.locator('#delete-selected').click();
+ assert(await admin.locator('#file-delete-submit').isDisabled());
+ assert.match(await admin.locator('#file-delete-error').innerText(), /agreement reference.*backups/i);
+ await admin.locator('#open-deletion-policy').click();
+ assert(await admin.locator('#policy-form').isVisible());
+ assert(await admin.locator('#policy-form input[name=agreementReference]').evaluate(el=>el===document.activeElement));
+ await admin.locator('[data-tab=documents]').click();
  await admin.locator('#document-table tr').filter({hasText:'browser-portfolio.csv'}).getByText('View data preview',{exact:true}).click();
 
  // Start from the user's exact blocked state: extracted records, zero verified.
