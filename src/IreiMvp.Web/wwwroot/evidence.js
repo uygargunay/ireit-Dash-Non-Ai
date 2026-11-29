@@ -211,26 +211,47 @@
     $('file-delete-title').textContent=label;$('file-delete-submit').textContent=label;
     $('file-delete-policy').hidden=!isAdmin();form.elements.policy.required=isAdmin();
     $('file-delete-description').textContent=isAdmin()?'Each selected version will be removed from Files. Receipts and frozen snapshots are retained.':'An IREI administrator will review your request. Track each file in Questions.';
-    $('file-delete-error').textContent='';$('file-delete-dialog').showModal();
+    const missing=missingDeletionSettings();
+    $('file-delete-error').textContent=missing.length?'Before deleting files, update this organization’s source custody and retention agreement. '+missing.join(' '):'';
+    $('open-deletion-policy').hidden=!missing.length;
+    $('file-delete-submit').disabled=missing.length>0;
+    $('file-delete-dialog').showModal();
   }
+  function missingDeletionSettings(){
+    const missing=[];
+    if(isAdmin()){
+      const policy=workspace.organization.policy;
+      if(!policy.agreementReference?.trim())missing.push('Enter the agreement reference.');
+      if(!policy.backupReviewed)missing.push('Confirm that backups and deletion obligations have been reviewed.');
+    }
+    return missing;
+  }
+  $('open-deletion-policy').onclick=()=>{
+    $('file-delete-dialog').close();
+    showTab('administration');
+    const form=$('policy-form');form.closest('details').open=true;
+    const field=workspace.organization.policy.agreementReference?.trim()?'backupReviewed':'agreementReference';
+    form.elements[field].focus();
+  };
   $('file-delete-form').onsubmit=async e=>{
     e.preventDefault();
     const form=e.target, admin=isAdmin(), reason=form.elements.reason.value.trim();
+    if(missingDeletionSettings().length)return;
     if(!reason){$('file-delete-error').textContent='Enter a reason.';return;}
     const dialog=$('file-delete-dialog'), button=$('file-delete-submit'), cancel=form.querySelector('[data-close]');
     button.disabled=true;cancel.disabled=true;dialog.oncancel=event=>event.preventDefault();
-    const errors=[], failed=[];
+    const errors=new Map(), failed=[];
     try {
       const body=admin?{reason,authorized:form.elements.policy.checked,backupAndRetrievalReviewed:form.elements.policy.checked}:{state:'Requested',note:reason};
       for(const [index,v] of deletionTargets.entries()){
         $('file-delete-error').textContent=`Processing ${index+1} of ${deletionTargets.length}`;
         try{await api(`/versions/${v.id}/${admin?'delete':'deletion-request'}`,'POST',body);}
-        catch(err){failed.push(v);errors.push(fileLabel(v)+' — '+err.message);}
+        catch(err){failed.push(v);errors.set(err.message,(errors.get(err.message)||0)+1);}
       }
       const completed=deletionTargets.length-failed.length;
       deletionTargets=failed;
       $('message').textContent=admin?`${completed} file versions deleted.`:`Deletion requested for ${completed} file versions.`;
-      $('file-delete-error').textContent=errors.length?`${completed} completed. ${errors.join(' | ')}`:'';
+      $('file-delete-error').textContent=errors.size?`${completed} completed. ${Array.from(errors,([reason,count])=>count+' affected: '+reason).join(' ')}`:'';
       if(failed.length){
         $('file-delete-target').innerHTML=failed.map(v=>`<li>${esc(fileLabel(v))}</li>`).join('');
         button.textContent='Retry remaining files';$('file-delete-title').textContent='Files needing attention';
