@@ -77,6 +77,7 @@ public static class EvidenceEndpoints
         g.MapGet("/tenants/{tenant}/users", async (string tenant, HttpContext c, EvidenceStore store, CancellationToken ct) => Results.Ok(await store.Users(User(c), tenant, ct)));
         g.MapDelete("/tenants/{tenant}/users/{userId}", async (string tenant, string userId, HttpContext c, EvidenceStore store, CancellationToken ct) => Results.Ok(await store.Revoke(User(c), tenant, userId, ct)));
         g.MapPost("/tenants/{tenant}/properties", async (string tenant, EvidenceProperty input, HttpContext c, EvidenceStore store, CancellationToken ct) => Results.Ok(await store.AddProperty(User(c), tenant, input, ct)));
+        g.MapPost("/tenants/{tenant}/folders", async (string tenant, CreateFolderRequest input, HttpContext c, EvidenceStore store, CancellationToken ct) => Results.Ok(await store.CreateFolder(User(c), tenant, input, ct)));
         g.MapPost("/uploads/prepare", async (EvidenceReservation input, HttpContext c, EvidenceStore store, CancellationToken ct) => Results.Ok(await store.Prepare(User(c), input, ct)));
         g.MapPost("/uploads/{reservation}/{index:int}", async (string reservation, int index, HttpContext c, EvidenceStore store, CancellationToken ct) => Results.Ok(await store.Receive(User(c), reservation, index, c.Request.Body, c.Request.ContentLength, ct)));
         g.MapPost("/uploads/{reservation}/cancel", async (string reservation, HttpContext c, EvidenceStore store, CancellationToken ct) => Results.Ok(await store.CancelReservation(User(c), reservation, ct)));

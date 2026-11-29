@@ -31,6 +31,7 @@ public sealed partial class EvidenceStore
                 Outstanding = versions.Count(v => v.Validation is not ("Verified" or "Superseded") && docs.Any(d => d.Id == v.DocumentId && d.CategoryIds.Contains(c.Id))),
                 LastUpload = versions.Where(v => docs.Any(d => d.Id == v.DocumentId && d.CategoryIds.Contains(c.Id))).Select(v => (DateTimeOffset?)v.UploadedAt).Max()
             }).ToArray(),
+            Folders = s.Folders.Where(f => f.TenantId == tenant && Scope(u, tenant, f.ScopeId)).ToArray(),
             Documents = docs, Versions = versions, Properties = properties,
             SourceAvailability = versions.Select(v => new { v.Id, Available = v.DeletedAt is null && v.Processing == "Accepted" && (docs.Single(d => d.Id == v.DocumentId).SourceMode == "ClientHosted" || File.Exists(BlobPath(tenant, v.Hash))), Note = "A hash identifies a version; retrieval depends on the recorded preservation agreement." }).ToArray(),
             Facts = Staff(u) ? s.Facts.Where(f => f.TenantId == tenant && versions.Any(v => v.Id == f.DocumentVersionId)).ToArray() : [],
@@ -45,6 +46,29 @@ public sealed partial class EvidenceStore
         };
         Audit(s, u, tenant, "Workspace accessed", tenant); return (object)result;
     }, ct);
+    private static bool ValidFolderPath(string? folder) =>
+        folder is not null && folder.Length <= 1024 && (folder.Length == 0 ||
+        !folder.Split('/').Any(part => string.IsNullOrWhiteSpace(part) || part is "." or ".." ||
+            part.IndexOfAny(['\\', ':']) >= 0 || part.Any(char.IsControl)));
+
+    public Task<EvidenceFolder> CreateFolder(EvidenceUser actor, string tenant, CreateFolderRequest input, CancellationToken ct) => Transaction(s =>
+    {
+        var u = Actor(s, actor);
+        var t = Tenant(s, u, tenant);
+        ScopeAllowed(t, u, input.ScopeId);
+        var name = input.Name?.Trim();
+        if (string.IsNullOrEmpty(name) || name.Length > 200 || name.Contains('/') || !ValidFolderPath(input.Parent))
+            throw new InvalidDataException("Enter a folder name of up to 200 characters without path separators.");
+        var path = input.Parent.Length == 0 ? name : input.Parent + "/" + name;
+        if (!ValidFolderPath(path)) throw new InvalidDataException("Invalid folder name or folder path too long.");
+        var existing = s.Folders.FirstOrDefault(f => f.TenantId == tenant && f.ScopeId == input.ScopeId && f.Path == path);
+        if (existing is not null) return existing;
+        var folder = new EvidenceFolder(tenant, input.ScopeId, path);
+        s.Folders.Add(folder);
+        Audit(s, u, tenant, "Evidence folder created", input.ScopeId, path);
+        return folder;
+    }, ct);
+
     public Task<object> Prepare(EvidenceUser actor, EvidenceReservation input, CancellationToken ct) => Transaction(s =>
     {
         var u = Actor(s, actor); var t = Tenant(s, u, input.TenantId); ScopeAllowed(t, u, input.ScopeId); if (input.CategoryIds.Length > 0) Categories(input.CategoryIds); Properties(s, u, t.Id, input.PropertyIds);
@@ -55,8 +79,7 @@ public sealed partial class EvidenceStore
             throw new InvalidDataException("Confidential intake is blocked until hosting, security, authority, backup and retention agreements are recorded. Use approved client-hosted sharing in the interim.");
         if (input.Files.Count is < 1 || input.Files.Count > config.BatchFileLimit || input.Files.Any(f => f.Size <= 0 || f.Size > config.FileLimitBytes || f.Name.Length > 200 || f.Name.Contains('\r') || f.Name.Contains('\n') || f.Name != Path.GetFileName(f.Name) || !EvidenceFiles.Types.ContainsKey(Path.GetExtension(f.Name))))
             throw new InvalidDataException("Check file types, filenames and per-file/batch limits. Split the package or contact support for an approved alternate transfer.");
-        if (input.Files.Any(f => f.Folder is null || f.Folder.Length > 1024 || (f.Folder.Length > 0 &&
-            f.Folder.Split('/').Any(part => string.IsNullOrWhiteSpace(part) || part is "." or ".." || part.IndexOfAny(['\\', ':']) >= 0 || part.Any(char.IsControl)))))
+        if (input.Files.Any(f => !ValidFolderPath(f.Folder)))
             throw new InvalidDataException("Select a folder with valid relative names.");
         var amount = input.Files.Sum(f => f.Size + 29);
         if (input.Files.Sum(f => f.Size) > config.BatchLimitBytes || PhysicalBytes(t.Id) + Reserved(s, t.Id) + amount > config.TenantQuotaBytes || PhysicalBytes() + Reserved(s) + amount + 65536 > config.GlobalQuotaBytes)
