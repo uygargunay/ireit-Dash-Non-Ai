@@ -54,6 +54,12 @@ function otp(secret, offset = 0) {
    await client.locator('#subfolders button').filter({hasText:require('node:path').basename(folder)}).click();
    await client.locator('#subfolders button').filter({hasText:'2024'}).click();
    assert.equal(await client.locator('#document-table tbody tr').count(),1);
+   await client.getByRole('button',{name:'Request deletion',exact:true}).click();
+   const deletion=client.locator('#file-delete-dialog');
+   assert.match(await deletion.innerText(),/2024\/report.csv/);
+   await deletion.locator('[name=reason]').fill('Synthetic filing correction');
+   await deletion.getByRole('button',{name:'Request deletion',exact:true}).click();
+   await client.getByText('Deletion requested',{exact:true}).waitFor();
    await client.locator('#folder-nav button').first().click();
    await client.locator('#filter-name').fill('report.csv');
    assert.equal(await client.locator('#document-table tbody tr').filter({hasText:require('node:path').basename(folder)}).count(),2);

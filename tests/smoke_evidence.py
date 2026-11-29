@@ -463,11 +463,19 @@ def main():
             old_v = next(v for v in workspace(ca, a)["versions"] if v["id"] == version["id"])
             new_v = next(v for v in workspace(ca, a)["versions"] if v["id"] == replacement["versionId"])
             check(new_v["supersedesId"] == old_v["id"] and new_v["number"] == 2, "Revised schedule preserves distinguishable prior versions")
+            request_url = f"/api/evidence/versions/{version['id']}/deletion-request"
+            request_body = {"state":"Requested","note":"Uploaded in error"}
+            cb.call(request_url, request_body, status=404)
+            ca.call(request_url, request_body)
+            ca.call(request_url, request_body)
+            requests = [i for i in workspace(admin,a)["issues"] if i["versionId"] == version["id"] and i["kind"] == "File deletion requested"]
+            check(len(requests) == 1 and requests[0]["status"] == "Open", "Repeated deletion requests create one scoped request")
             admin.call(f"/api/evidence/versions/{version['id']}/delete", {"reason":"Authorized synthetic disposal","authorized":True,"backupAndRetrievalReviewed":True}, status=400)
             check(True, 'Source deletion is blocked until the latest verified correction is frozen')
             admin.call(f"/api/evidence/tenants/{a['id']}/snapshots", {"cutoff":"2026-10-31","modelVersion":"TEST-MODEL/1","reportVersion":"2","scopeDescription":"Corrected synthetic baseline","facts":[{"id":correction["id"]}]})
             admin.call(f"/api/evidence/versions/{version['id']}/delete", {"reason":"Authorized synthetic disposal","authorized":True,"backupAndRetrievalReviewed":True})
             check(Path(folder,"snapshots",snap["id"]+".enc").read_bytes() == snapshot_bytes, "Authorized temporary-source deletion does not delete analytical snapshot")
+            check(next(i for i in workspace(admin,a)["issues"] if i["id"] == requests[0]["id"])["status"] == "Resolved", "Deletion resolves the request")
             availability = workspace(admin,a)["sourceAvailability"]
             check(not next(v for v in availability if v["id"] == version["id"])["available"], "Deleted source reference is visibly unavailable")
             audit = admin.call(f"/api/evidence/tenants/{a['id']}/audit")
