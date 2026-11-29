@@ -20,6 +20,8 @@ public sealed class EvidenceOptions
     public int BatchFileLimit { get; set; } = 25;
 }
 
+public sealed record EvidenceFolder(string TenantId, string ScopeId, string Path);
+public sealed record CreateFolderRequest(string ScopeId, string Parent, string Name);
 public sealed class EvidenceState
 {
     public List<EvidenceAssessment> Assessments { get; set; } = [];
@@ -34,6 +36,7 @@ public sealed class EvidenceState
     public List<EvidenceSnapshot> Snapshots { get; set; } = [];
     public List<EvidenceAudit> Audit { get; set; } = [];
     public List<EvidenceDownload> Downloads { get; set; } = [];
+    public List<EvidenceFolder> Folders { get; set; } = [];
     public List<EvidenceReservation> Reservations { get; set; } = [];
     public List<EvidenceSignoff> Signoffs { get; set; } = [];
     public List<EvidencePublication> Publications { get; set; } = [];

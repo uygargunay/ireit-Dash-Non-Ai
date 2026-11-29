@@ -42,8 +42,22 @@ function otp(secret, offset = 0) {
      fs.writeFileSync(folder+'/'+year+'/report.csv', 'year,count\n'+year+',7\n');
    }
    fs.writeFileSync(folder+'/notes.txt','Unsupported sample');
-   const chooser = client.waitForEvent('filechooser');
    await client.locator('#add-directory').click();
+   await client.getByLabel('Folder name',{exact:true}).fill('Financial records');
+   await client.getByRole('button',{name:'Create folder',exact:true}).click();
+   await client.locator('#folder-nav').getByText('Financial records').waitFor();
+   await client.reload();
+   await client.locator('#subfolders button').filter({hasText:'Financial records'}).click();
+   await client.locator('#upload-main').click();
+   await client.locator('#upload-files').setInputFiles({name:'schedule.csv',mimeType:'text/csv',buffer:Buffer.from('period,amount\n2027,15\n')});
+   await client.locator('#upload-form input[name=confirmedNoPersonalData]').check();
+   await client.locator('#start-upload').click();
+   await client.waitForFunction(()=>document.getElementById('upload-error').textContent.includes('Receipts saved'));
+   await client.locator('#upload-dialog [data-close]').click();
+   await client.locator('#document-table tr').filter({hasText:'schedule.csv'}).waitFor();
+   await client.locator('#upload-main').click();
+   const chooser = client.waitForEvent('filechooser');
+   await client.locator('#import-directory').click();
    await (await chooser).setFiles(folder);
    assert.match(await client.locator('#selection-count').innerText(),/2 files selected.*notes.txt/);
    await client.locator('#upload-form input[name=confirmedNoPersonalData]').check();
@@ -51,10 +65,12 @@ function otp(secret, offset = 0) {
    await client.waitForFunction(()=>document.getElementById('upload-error').textContent.includes('Receipts saved'));
    await client.locator('#upload-dialog [data-close]').click();
    await client.reload();
+   await client.locator('#subfolders button').filter({hasText:'Financial records'}).click();
    await client.locator('#subfolders button').filter({hasText:require('node:path').basename(folder)}).click();
    await client.locator('#subfolders button').filter({hasText:'2024'}).click();
    assert.equal(await client.locator('#document-table tbody tr').count(),1);
    await client.locator('#folder-nav button').first().click();
+   await client.locator('#subfolders button').filter({hasText:'Financial records'}).click();
    await client.locator('#subfolders button').filter({hasText:require('node:path').basename(folder)}).click();
    await client.locator('#filter-name').fill('report.csv');
    await client.locator('#select-visible-files').check();

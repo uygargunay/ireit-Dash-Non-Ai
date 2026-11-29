@@ -78,7 +78,8 @@
     const docs=workspace.documents.filter(d=>d.scopeId===scope()&&(!$('filter-category').value||d.categoryIds.includes($('filter-category').value))&&(!$('filter-property').value||d.propertyIds.includes($('filter-property').value)));
     const scoped = workspace.versions.filter(v=>!v.deletedAt && docs.some(d=>d.id===v.documentId));
     const prefix = currentFolder ? currentFolder+'/' : '';
-    const folders = new Set(scoped.map(v=>v.folder||'').filter(path=>path.startsWith(prefix)&&path!==currentFolder).map(path=>path.slice(prefix.length).split('/')[0]));
+    const paths=[...workspace.folders.filter(f=>f.scopeId===scope()).map(f=>f.path), ...scoped.map(v=>v.folder||'')];
+    const folders = new Set(paths.filter(path=>path.startsWith(prefix)&&path!==currentFolder).map(path=>path.slice(prefix.length).split('/')[0]));
     const parts = currentFolder ? currentFolder.split('/') : [];
     $('folder-nav').innerHTML=['All files',...parts].map((name,i)=>`<button data-folder="${esc(parts.slice(0,i).join('/'))}">${esc(name)}</button>`).join(' / ');
     $('subfolders').innerHTML=[...folders].sort().map(name=>`<button data-folder="${esc(prefix+name)}">📁 ${esc(name)}</button>`).join('');
@@ -125,7 +126,7 @@
     $('issues').innerHTML=rows.slice(issuePage*50,(issuePage+1)*50).map(i=>`<article class="card"><span class="badge">${i.contextPending?'Original extraction flag':esc(i.status)+' · '+esc(i.severity)} · ${esc(i.availability)}</span><h3>${esc(i.kind)}</h3><p>${esc(i.question)}</p><p><small>Owner ${esc(i.owner||'To assign')} · Due ${esc(i.dueDate||'To confirm')}</small></p><p>${esc(i.response)}</p>${i.resolution?`<p>Resolution: ${esc(i.resolution)}</p>`:''}<label>Availability<select data-availability="${i.id}">${["Not stated","Not available","Not applicable","Will provide later","Provided","Clarification required"].map(v=>`<option ${i.availability===v?"selected":""}>${esc(v)}</option>`).join("")}</select></label><button data-respond="${i.id}">Respond</button>${isStaff()?`<button data-resolve="${i.id}">Resolve with rationale</button>`:''}</article>`).join('')||'<p>No clarification requests recorded.</p>'; }
   async function download(path,name){const response=await fetch(endpoint(path),{credentials:'same-origin'});if(!response.ok){const data=await response.json();throw Error(data.error||'Download unavailable');}const url=URL.createObjectURL(await response.blob());const link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   async function prepareDownload(versionIds,archive){const selection=await api('/downloads','POST',{tenantId:selectedTenant,versionIds,categoryId:archive?$('filter-category').value:'',propertyId:archive?$('filter-property').value:'',reportingPeriod:archive?$('filter-period').value:'',archive});for(const part of selection.parts)await download(`/downloads/${encodeURIComponent(part.token)}`,archive?`evidence-part-${part.part}.zip`:(workspace.versions.find(v=>v.id===versionIds[0])?.name||'source'));}
-  function openUpload(category){picked=[];$('selection-count').textContent='';$('start-upload').textContent='Upload files';$('upload-form').reset();$('upload-form').elements.category.value=category;$('upload-error').textContent='';$('transfer-progress').innerHTML='';$('start-upload').disabled=false;$('upload-limits').textContent=`Per file ${size(session.limits.fileLimitBytes)} · per batch ${size(session.limits.batchLimitBytes)} · up to ${session.limits.batchFileLimit} files.`;transfer=null;cancelled=false;$('upload-dialog').showModal();}
+  function openUpload(category){$('upload-destination').textContent='Destination: All files'+(currentFolder?' / '+currentFolder:'');picked=[];$('selection-count').textContent='';$('start-upload').textContent='Upload files';$('upload-form').reset();$('upload-form').elements.category.value=category;$('upload-error').textContent='';$('transfer-progress').innerHTML='';$('start-upload').disabled=false;$('upload-limits').textContent=`Per file ${size(session.limits.fileLimitBytes)} · per batch ${size(session.limits.batchLimitBytes)} · up to ${session.limits.batchFileLimit} files.`;transfer=null;cancelled=false;$('upload-dialog').showModal();}
   function uploadOne(file,id,index){return new Promise((resolve,reject)=>{const xhr=new XMLHttpRequest();activeXhr=xhr;xhr.open('POST',endpoint(`/uploads/${id}/${index}`));xhr.setRequestHeader('X-CSRF-Token',session.csrf);xhr.setRequestHeader('Content-Type','application/octet-stream');xhr.upload.onprogress=e=>{const line=$(`progress-${index}`);if(line&&e.lengthComputable)line.querySelector('progress').value=e.loaded/e.total;};xhr.onload=()=>{let data;try{data=JSON.parse(xhr.responseText);}catch{reject(Error('Transfer response unavailable; refresh receipts before retrying.'));return;}if(xhr.status>=200&&xhr.status<300)resolve(data);else reject(Error(data.error||'Transfer failed; retry this file.'));};xhr.onerror=()=>reject(Error('Connection lost. Successful files remain saved; retry failed transfers.'));xhr.onabort=()=>reject(Error('Transfer cancelled.'));xhr.send(file);});}
   $('upload-form').onsubmit=async e=>{e.preventDefault();$('upload-error').textContent='';const form=e.target;const files=picked.map(item=>item.file);if(!files.length){$('upload-error').textContent='Choose files to upload.';return;}$('start-upload').disabled=true;cancelled=false;try{
     if(!transfer){const data=formData(form);transfer=await api('/uploads/prepare','POST',{tenantId:selectedTenant,scopeId:scope(),categoryIds:data.category?[data.category]:[],propertyIds:[],reportingPeriod:data.reportingPeriod,documentDate:data.documentDate,coverage:data.coverage,notes:data.notes,existingDocumentId:data.existingDocumentId||null,deliberateNewVersion:form.elements.deliberateNewVersion.checked,confirmedNoPersonalData:form.elements.confirmedNoPersonalData.checked,files:picked.map(({file,folder})=>({name:file.name,size:file.size,folder}))});$('transfer-progress').innerHTML=files.map((f,i)=>`<div class="progress-line" id="progress-${i}"><b>${esc([picked[i].folder,f.name].filter(Boolean).join('/'))}</b><progress max="1" value="0"></progress><span>Queued</span></div>`).join('');}
@@ -136,7 +137,7 @@
   function selectFiles(items) {
     if($('start-upload').disabled)return;
     const supported = items.filter(({file})=>file.size>0 && /\.(pdf|xlsx?|csv|docx?)$/i.test(file.name));
-    picked = supported;
+    picked = supported.map(({file,folder})=>({file,folder:[currentFolder,folder].filter(Boolean).join('/')}));
     transfer = null;
     $('start-upload').textContent='Upload files';
     const accepted = new Set(supported);
@@ -164,13 +165,28 @@
       if($('start-upload').disabled)return;
       try {const items=[];for(const entry of entries)await collectEntry(entry,'',items);
         selectFiles(entries.length?items:files.map(file=>({file,folder:''})));
-      }catch{selectFiles([]);$('upload-error').textContent='Folder could not be read. Try Add folder.';}
+      }catch{selectFiles([]);$('upload-error').textContent='Folder could not be read. Use the folder picker in the upload dialog.';}
     };
   }
   for(const id of ['folder-nav','subfolders'])$(id).onclick=e=>{
     const button=e.target.closest('[data-folder]');if(button){currentFolder=button.dataset.folder;renderDocuments();}
   };
-  $('add-directory').onclick=()=>{openUpload('');$('directory-input').click();};
+  $('import-directory').onclick=()=>$('directory-input').click();
+  $('add-directory').onclick=()=>{
+    $('create-folder-form').reset();$('folder-error').textContent='';
+    $('folder-parent').textContent='Location: All files'+(currentFolder?' / '+currentFolder:'');
+    $('create-folder-dialog').showModal();
+  };
+  $('create-folder-form').onsubmit=async e=>{
+    e.preventDefault();const form=e.target, submit=form.querySelector('.primary');
+    submit.disabled=true;
+    try{
+      const folder=await api(`/tenants/${selectedTenant}/folders`,'POST',{scopeId:scope(),parent:currentFolder,name:form.elements.folderName.value});
+      await loadWorkspace();
+      currentFolder=folder.path;renderDocuments();$('create-folder-dialog').close();
+    }catch(err){$('folder-error').textContent=err.message;}
+    finally{submit.disabled=false;}
+  };
 
   $('login').onsubmit=e=>{e.preventDefault();run(async()=>{await api('/login','POST',formData(e.target));e.target.reset();await refreshSession();});};
   $('accept').onsubmit=e=>{e.preventDefault();run(async()=>{await api('/accept-invitation','POST',formData(e.target));e.target.reset();await refreshSession();});};
