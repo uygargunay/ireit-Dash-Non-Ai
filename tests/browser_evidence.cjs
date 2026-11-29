@@ -24,9 +24,10 @@ function otp(secret, offset = 0) {
   await page.locator('#login button').click();await page.locator('#workspace').waitFor({state:'visible'});
  }
  const client=await browser.newPage({viewport:{width:1280,height:900}});await login(client,'approver@example.test',false);
- await client.locator('#categories details').first().waitFor();assert.equal(await client.locator('#categories details').count(),10);
+ await client.locator('#categories details').first().waitFor({state:'attached'});assert.equal(await client.locator('#categories details').count(),10);
  assert.equal(await client.locator('[data-tab=data]').isVisible(),false);assert.equal(await client.locator('[data-tab=administration]').isVisible(),false);
  await client.screenshot({path:dir+'/client-desktop.png',fullPage:true});
+ await client.getByText('Evidence categories and completeness',{exact:true}).click();
  const category=client.locator('#categories details').filter({hasText:'02 · Financial statements and budgets'});await category.locator('summary').click();await category.locator('[data-upload]').click();
  await client.locator('#upload-files').setInputFiles({name:'browser-source.csv',mimeType:'text/csv',buffer:Buffer.from('metric_code,value,unit,currency,period,basis\nREVENUE,300,Currency,CAD,FY2028,Management annual\n')});
  await client.locator('#upload-form input[name=confirmedNoPersonalData]').check();await client.locator('#start-upload').click();
@@ -34,6 +35,30 @@ function otp(secret, offset = 0) {
  await client.locator('#upload-dialog [data-close]').click();await client.reload();await client.locator('#workspace').waitFor({state:'visible'});
  await client.waitForFunction(()=>document.getElementById('document-table').textContent.includes('browser-source.csv'));
  assert(await client.locator('#document-table').innerText().then(t=>t.includes('browser-source.csv')));
+ const folder = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'portfolio-'));
+ try {
+   for(const year of ['2024','2025']){
+     fs.mkdirSync(folder+'/'+year);
+     fs.writeFileSync(folder+'/'+year+'/report.csv', 'year,count\n'+year+',7\n');
+   }
+   fs.writeFileSync(folder+'/notes.txt','Unsupported sample');
+   const chooser = client.waitForEvent('filechooser');
+   await client.locator('#add-directory').click();
+   await (await chooser).setFiles(folder);
+   assert.match(await client.locator('#selection-count').innerText(),/2 files selected.*notes.txt/);
+   await client.locator('#upload-form input[name=confirmedNoPersonalData]').check();
+   await client.locator('#start-upload').click();
+   await client.waitForFunction(()=>document.getElementById('upload-error').textContent.includes('Receipts saved'));
+   await client.locator('#upload-dialog [data-close]').click();
+   await client.reload();
+   await client.locator('#subfolders button').filter({hasText:require('node:path').basename(folder)}).click();
+   await client.locator('#subfolders button').filter({hasText:'2024'}).click();
+   assert.equal(await client.locator('#document-table tbody tr').count(),1);
+   await client.locator('#folder-nav button').first().click();
+   await client.locator('#filter-name').fill('report.csv');
+   assert.equal(await client.locator('#document-table tbody tr').filter({hasText:require('node:path').basename(folder)}).count(),2);
+   await client.locator('#filter-name').fill('');
+ } finally {fs.rmSync(folder,{recursive:true,force:true});}
  await client.locator('[data-tab=analysis]').click();assert.equal(await client.getByText('INTERNAL PRIVATE ASSUMPTIONS',{exact:true}).count(),0);
  await client.setViewportSize({width:390,height:844});await client.locator('[data-tab=documents]').click();
  assert(await client.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2));await client.screenshot({path:dir+'/client-mobile.png',fullPage:true});

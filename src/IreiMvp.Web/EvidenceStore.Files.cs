@@ -37,7 +37,7 @@ public sealed partial class EvidenceStore
             Issues = issues.Select(i => new { i.Id, i.VersionId, i.FactId, i.Kind, i.Severity, i.Owner, i.DueDate, i.Question, i.Status, i.Availability, i.Response, ContextPending = AutomaticConflict(i) && s.Facts.Any(f => f.Id == i.FactId && (f.Unit == "Unconfirmed" || f.Basis == "Unconfirmed" || f.SuggestedProperty.Length > 0)), Resolution = Staff(u) ? i.Resolution : null }).ToArray(),
             Assessments = Staff(u) ? s.Assessments.Where(a => a.TenantId == tenant && a.ScopeIds.All(scope => Scope(u, tenant, scope))).Select(a => new { a.Assessment.Id, a.Assessment.CreatedUtc, a.Assessment.Version, CurrentYear = a.Assessment.Setting("CURRENT_FISCAL_YEAR"), Url = "v4.html?portal=1&assessment=" + a.Assessment.Id }).ToArray() : [],
             Snapshots = snapshots,
-            Receipts = s.Reservations.Where(r => r.TenantId == tenant && r.UserId == u.Id).Select(r => new { r.Id, r.CategoryIds, r.ReportingPeriod, r.Expires, r.Files }).ToArray(),
+            Receipts = s.Reservations.Where(r => r.TenantId == tenant && r.UserId == u.Id && Scope(u, tenant, r.ScopeId)).Select(r => new { r.Id, r.ScopeId, r.CategoryIds, r.ReportingPeriod, r.Expires, r.Files }).ToArray(),
             Submissions = t.Submissions.Where(r => Scope(u, tenant, r.ScopeId)).ToArray(),
             Capacity = new { config.FileLimitBytes, config.BatchLimitBytes, config.BatchFileLimit, config.TenantQuotaBytes, UsedBytes = Staff(u) ? (long?)Stored(s, tenant) : null },
             Prototype = config.Prototype,
@@ -47,7 +47,7 @@ public sealed partial class EvidenceStore
     }, ct);
     public Task<object> Prepare(EvidenceUser actor, EvidenceReservation input, CancellationToken ct) => Transaction(s =>
     {
-        var u = Actor(s, actor); var t = Tenant(s, u, input.TenantId); ScopeAllowed(t, u, input.ScopeId); Categories(input.CategoryIds); Properties(s, u, t.Id, input.PropertyIds);
+        var u = Actor(s, actor); var t = Tenant(s, u, input.TenantId); ScopeAllowed(t, u, input.ScopeId); if (input.CategoryIds.Length > 0) Categories(input.CategoryIds); Properties(s, u, t.Id, input.PropertyIds);
         if (input.PropertyIds.Any(id => s.Properties.Single(p => p.Id == id).ScopeId != input.ScopeId)) throw new InvalidDataException("Link properties within the same authorized submission scope.");
         if (!input.ConfirmedNoPersonalData) throw new InvalidDataException("Confirm that uploads exclude unnecessary personal information and contain only material you are authorized to provide.");
         if (input.Coverage is not ("Partial" or "Complete")) throw new InvalidDataException("Select partial or complete coverage.");
@@ -55,13 +55,16 @@ public sealed partial class EvidenceStore
             throw new InvalidDataException("Confidential intake is blocked until hosting, security, authority, backup and retention agreements are recorded. Use approved client-hosted sharing in the interim.");
         if (input.Files.Count is < 1 || input.Files.Count > config.BatchFileLimit || input.Files.Any(f => f.Size <= 0 || f.Size > config.FileLimitBytes || f.Name.Length > 200 || f.Name.Contains('\r') || f.Name.Contains('\n') || f.Name != Path.GetFileName(f.Name) || !EvidenceFiles.Types.ContainsKey(Path.GetExtension(f.Name))))
             throw new InvalidDataException("Check file types, filenames and per-file/batch limits. Split the package or contact support for an approved alternate transfer.");
+        if (input.Files.Any(f => f.Folder is null || f.Folder.Length > 1024 || (f.Folder.Length > 0 &&
+            f.Folder.Split('/').Any(part => string.IsNullOrWhiteSpace(part) || part is "." or ".." || part.IndexOfAny(['\\', ':']) >= 0 || part.Any(char.IsControl)))))
+            throw new InvalidDataException("Select a folder with valid relative names.");
         var amount = input.Files.Sum(f => f.Size + 29);
         if (input.Files.Sum(f => f.Size) > config.BatchLimitBytes || PhysicalBytes(t.Id) + Reserved(s, t.Id) + amount > config.TenantQuotaBytes || PhysicalBytes() + Reserved(s) + amount + 65536 > config.GlobalQuotaBytes)
             throw new InvalidDataException("Storage capacity or batch limit reached. Use smaller batches or arrange approved client-hosted access; no paid overage is enabled.");
         if (input.ExistingDocumentId is not null) { var d = Document(s, u, input.ExistingDocumentId); if (d.TenantId != t.Id || d.ScopeId != input.ScopeId) throw new EvidenceDeniedException(); if (input.Files.Count != 1) throw new InvalidDataException("Replace one document with one file at a time."); }
         var r = new EvidenceReservation { TenantId = t.Id, UserId = u.Id, ScopeId = input.ScopeId, CategoryIds = input.CategoryIds.Distinct().ToArray(), PropertyIds = input.PropertyIds.Distinct().ToArray(),
             ReportingPeriod = input.ReportingPeriod, DocumentDate = input.DocumentDate, Coverage = input.Coverage, Notes = input.Notes, ExistingDocumentId = input.ExistingDocumentId, DeliberateNewVersion = input.DeliberateNewVersion, ConfirmedNoPersonalData = true,
-            Files = input.Files.Select(f => new EvidenceTransfer { Name = f.Name, Size = f.Size }).ToList() };
+            Files = input.Files.Select(f => new EvidenceTransfer { Name = f.Name, Folder = f.Folder, Size = f.Size }).ToList() };
         s.Reservations.Add(r); Audit(s, u, t.Id, "Upload capacity reserved", r.Id);
         return (object)new { r.Id, r.Expires, r.Files, config.FileLimitBytes, config.BatchLimitBytes };
     }, ct);
@@ -93,7 +96,7 @@ public sealed partial class EvidenceStore
             else { doc = new() { TenantId = t.Id, ScopeId = r.ScopeId, Label = transfer.Name, CategoryIds = r.CategoryIds, PropertyIds = r.PropertyIds, ReportingPeriod = r.ReportingPeriod, Coverage = r.Coverage, Notes = r.Notes }; s.Documents.Add(doc); }
             doc.ReportingPeriods = doc.ReportingPeriods.Concat(r.ReportingPeriod.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)).Distinct().ToArray();
             var prior = s.Versions.Where(v => v.DocumentId == doc.Id).OrderByDescending(v => v.Number).FirstOrDefault();
-            var version = new EvidenceVersion { DocumentId = doc.Id, BatchId = r.Id, Name = transfer.Name, Size = data.Length, Mime = inspected.Mime, Extension = Path.GetExtension(transfer.Name).ToLowerInvariant(), Hash = hash,
+            var version = new EvidenceVersion { DocumentId = doc.Id, BatchId = r.Id, Name = transfer.Name, Folder = transfer.Folder, Size = data.Length, Mime = inspected.Mime, Extension = Path.GetExtension(transfer.Name).ToLowerInvariant(), Hash = hash,
                 UploadedBy = u.Id, DocumentDate = r.DocumentDate, ReportingPeriod = r.ReportingPeriod, RevisionReason = r.Notes, AgreementReference = t.Policy.AgreementReference, Number = (prior?.Number ?? 0) + 1, SupersedesId = prior?.Id,
                 Processing = inspected.Processing, Message = inspected.Message, RetentionDue = DateTimeOffset.UtcNow.AddDays(t.Policy.SourceRetentionDays) };
             var path = BlobPath(t.Id, hash); Directory.CreateDirectory(Path.GetDirectoryName(path)!);

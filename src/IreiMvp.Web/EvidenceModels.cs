@@ -131,6 +131,7 @@ public sealed class EvidenceDocument
 }
 public sealed class EvidenceVersion
 {
+    public string Folder { get; set; } = "";
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string DocumentId { get; set; } = "";
     public string BatchId { get; set; } = "";
@@ -260,6 +261,7 @@ public sealed class EvidenceReservation
 }
 public sealed class EvidenceTransfer
 {
+    public string Folder { get; set; } = "";
     public string Name { get; set; } = "";
     public long Size { get; set; }
     public string State { get; set; } = "Queued";
