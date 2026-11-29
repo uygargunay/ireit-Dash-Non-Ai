@@ -3,3 +3,7 @@
 @media(max-width:700px){header{flex-wrap:wrap}header #identity{margin-left:0;flex:1;min-width:0;font-size:12px;overflow-wrap:anywhere}}
 
 .preview-stats,.preview-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:18px 0}.preview-stats>div{padding:18px;background:#edf6f5;border-radius:8px}.preview-stats b{display:block;font-size:28px;color:#087a73}.preview-metrics .card{margin:0}.preview-metrics p{font-size:20px;overflow-wrap:anywhere}#extraction-summary{max-height:300px;overflow:auto}#pdf-text-content pre{max-height:350px}
+#file-drop{padding:1rem;text-align:center;border:2px dashed #809baf;border-radius:8px;margin:1rem 0}
+#file-drop.drag{background:#e9f5f3}
+#folder-nav,#subfolders{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;margin:.7rem 0}
+#subfolders button{max-width:100%;overflow-wrap:anywhere}
