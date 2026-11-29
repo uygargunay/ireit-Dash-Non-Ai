@@ -51,9 +51,14 @@
     $('snapshot-form').elements.cutoff.value=org.reportingCutoff;
   }
   function showTab(id){document.querySelectorAll('.tab').forEach(e=>e.hidden=e.id!==id);document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('selected',b.dataset.tab===id));}
+  function deletionAction(version) {
+    const pending = workspace.issues.some(i=>i.versionId===version.id && i.kind==='File deletion requested' && i.status==='Open');
+    if (pending && !isAdmin()) return '<span>Deletion requested</span> ';
+    return `<button data-delete="${esc(version.id)}">${isAdmin()?'Delete file':'Request deletion'}</button>`;
+  }
   function renderDocuments(){
     const docs=workspace.documents.filter(d=>d.scopeId===scope()&&(!$('filter-category').value||d.categoryIds.includes($('filter-category').value))&&(!$('filter-property').value||d.propertyIds.includes($('filter-property').value)));
-    const scoped = workspace.versions.filter(v=>docs.some(d=>d.id===v.documentId));
+    const scoped = workspace.versions.filter(v=>!v.deletedAt && docs.some(d=>d.id===v.documentId));
     const prefix = currentFolder ? currentFolder+'/' : '';
     const folders = new Set(scoped.map(v=>v.folder||'').filter(path=>path.startsWith(prefix)&&path!==currentFolder).map(path=>path.slice(prefix.length).split('/')[0]));
     const parts = currentFolder ? currentFolder.split('/') : [];
@@ -61,7 +66,7 @@
     $('subfolders').innerHTML=[...folders].sort().map(name=>`<button data-folder="${esc(prefix+name)}">📁 ${esc(name)}</button>`).join('');
     const searching = ['filter-name','filter-period','filter-status','filter-category','filter-property'].some(id=>$(id).value);
     const versions=scoped.filter(v=>(searching ? (v.folder||'').startsWith(prefix) : (v.folder||'')===currentFolder)&&docs.some(d=>d.id===v.documentId)&&(v.reportingPeriod||docs.find(d=>d.id===v.documentId)?.reportingPeriod||'').toLowerCase().includes($('filter-period').value.toLowerCase())&&v.name.toLowerCase().includes($('filter-name').value.toLowerCase())&&(!$('filter-status').value||[v.validation,v.processing].includes($('filter-status').value)||($('filter-status').value==='Needs attention'&&(['Rejected','Quarantined'].includes(v.processing)||!docs.find(d=>d.id===v.documentId)?.categoryIds.length))));
-    $('document-table').innerHTML=`<p>${versions.length} matching versions. Uploaded content remains unverified until a separate factual review.</p><table><thead><tr>${isStaff()?'<th>Select</th>':''}<th>Document</th><th>Associations</th><th>Processing / evidence</th><th>Actions</th></tr></thead><tbody>${versions.map(v=>{const d=docs.find(d=>d.id===v.documentId);const available=workspace.sourceAvailability.find(a=>a.id===v.id)?.available;return `<tr>${isStaff()?`<td><input type="checkbox" class="source-check" value="${v.id}" aria-label="Select ${esc(v.name)}"></td>`:''}<td><b>${esc(v.name)}</b><br>${esc(v.folder||'All files')} · Version ${v.number} · ${size(v.size)}<br><small>${esc(v.uploadedAt)}<br>ID ${esc(v.id)}</small></td><td>${esc(d.categoryIds.join(', ')||'To be categorized')}<br>${esc(v.reportingPeriod||d.reportingPeriod||'Period not yet supplied')}<br>${esc(d.propertyIds.map(id=>workspace.properties.find(p=>p.id===id)?.name||id).join(', ')||'Property mapping pending / organization-wide')}<br><small>${esc(d.coverage)} · ${esc(d.scopeId)}</small></td><td>${esc(v.processing)}<br>${esc(v.validation)}<br>${v.extraction?esc(v.extraction.state):'Not extracted'}<br><small>${esc(v.message)}<br>${available?'Source reference available':'Source copy unavailable; see retention/retrieval protocol'}<br>${esc(v.retention)}</small></td><td>${v.processing==='Accepted'&&!v.deletedAt?`<button data-download="${v.id}">Download source</button>`:''}<button data-metadata="${d.id}">Edit associations</button><button data-unavailable="${v.id}">Report privacy concern / revoke reference</button>${isStaff()&&v.processing==='Accepted'?`<button data-review-version="${v.id}">Review source context</button>`:''}${isStaff()&&['.csv','.xlsx','.pdf'].includes(v.extension)&&v.processing==='Accepted'?`<button data-import="${v.id}">Extract data / refresh preview</button>${v.extension==='.pdf'?`<button data-pdf-text="${v.id}">Read extracted text</button>`:''}`:''}${isStaff()&&v.extraction?`<button data-preview="${v.id}">View data preview</button>`:''}${isAdmin()?`<button data-rescan="${v.id}">Retry screening</button><button data-delete="${v.id}">Authorized source deletion</button>`:''}</td></tr>`;}).join('')}</tbody></table>`;
+    $('document-table').innerHTML=`<p>${versions.length} matching versions. Uploaded content remains unverified until a separate factual review.</p><table><thead><tr>${isStaff()?'<th>Select</th>':''}<th>Document</th><th>Associations</th><th>Processing / evidence</th><th>Actions</th></tr></thead><tbody>${versions.map(v=>{const d=docs.find(d=>d.id===v.documentId);const available=workspace.sourceAvailability.find(a=>a.id===v.id)?.available;return `<tr>${isStaff()?`<td><input type="checkbox" class="source-check" value="${v.id}" aria-label="Select ${esc(v.name)}"></td>`:''}<td><b>${esc(v.name)}</b><br>${esc(v.folder||'All files')} · Version ${v.number} · ${size(v.size)}<br><small>${esc(v.uploadedAt)}<br>ID ${esc(v.id)}</small></td><td>${esc(d.categoryIds.join(', ')||'To be categorized')}<br>${esc(v.reportingPeriod||d.reportingPeriod||'Period not yet supplied')}<br>${esc(d.propertyIds.map(id=>workspace.properties.find(p=>p.id===id)?.name||id).join(', ')||'Property mapping pending / organization-wide')}<br><small>${esc(d.coverage)} · ${esc(d.scopeId)}</small></td><td>${esc(v.processing)}<br>${esc(v.validation)}<br>${v.extraction?esc(v.extraction.state):'Not extracted'}<br><small>${esc(v.message)}<br>${available?'Source reference available':'Source copy unavailable; see retention/retrieval protocol'}<br>${esc(v.retention)}</small></td><td>${d.sourceMode==='ClientHosted'?'':deletionAction(v)}${v.processing==='Accepted'&&!v.deletedAt?`<button data-download="${v.id}">Download source</button>`:''}<button data-metadata="${d.id}">Edit associations</button><button data-unavailable="${v.id}">Report privacy concern / revoke reference</button>${isStaff()&&v.processing==='Accepted'?`<button data-review-version="${v.id}">Review source context</button>`:''}${isStaff()&&['.csv','.xlsx','.pdf'].includes(v.extension)&&v.processing==='Accepted'?`<button data-import="${v.id}">Extract data / refresh preview</button>${v.extension==='.pdf'?`<button data-pdf-text="${v.id}">Read extracted text</button>`:''}`:''}${isStaff()&&v.extraction?`<button data-preview="${v.id}">View data preview</button>`:''}${isAdmin()?`<button data-rescan="${v.id}">Retry screening</button>`:''}</td></tr>`;}).join('')}</tbody></table>`;
   }
   let factPage=0;
   function refreshFactOptions(){
@@ -166,7 +171,19 @@
     if(d.unavailable){const note=prompt('Describe the privacy concern or withdrawn source access without adding personal information.');if(note){await api(`/versions/${d.unavailable}/unavailable`,'POST',{state:'Unavailable',note});await loadWorkspace();}}
     if(d.reviewVersion){const state=prompt('Context validation: Verified, Qualified or Needs clarification','Verified');const note=state&&prompt('Confirm category, period, property links and limitations. Extracted facts need separate review.');if(note){await api(`/versions/${d.reviewVersion}/validation`,'POST',{state,note});await loadWorkspace();}}
     if(d.rescan){await api(`/versions/${d.rescan}/rescan`,'POST',{});await loadWorkspace();}
-    if(d.delete){const reason=prompt('Authorized deletion reason and agreement reference. Confirm backup and client retrieval obligations have been reviewed.');if(reason&&confirm('Delete the temporary source copy under the recorded policy? Frozen snapshots will remain.')){await api(`/versions/${d.delete}/delete`,'POST',{reason,authorized:true,backupAndRetrievalReviewed:true});await loadWorkspace();}}
+    if(d.delete){
+      const version=workspace.versions.find(v=>v.id===d.delete);
+      const form=$('file-delete-form');
+      form.reset();form.dataset.version=version.id;
+      $('file-delete-target').textContent=[version.folder,version.name].filter(Boolean).join('/')+' · Version '+version.number;
+      const label=isAdmin()?'Delete file':'Request deletion';
+      $('file-delete-title').textContent=label;
+      $('file-delete-submit').textContent=label;
+      $('file-delete-policy').hidden=!isAdmin();
+      form.elements.policy.required=isAdmin();
+      $('file-delete-description').textContent=isAdmin()?'This removes the selected version from Files and deletes its temporary source copy when no other version uses it. Receipts and frozen snapshots are retained.':'An IREI administrator will review your request. You can track it in Questions.';
+      $('file-delete-error').textContent='';$('file-delete-dialog').showModal();
+    }
     if(d.correct)openFact(workspace.facts.find(f=>f.id===d.correct));
     if(d.reviewFact){const status=prompt('Review status: Verified, Qualified, Needs clarification, or Rejected','Verified');const reason=status&&prompt('Review rationale (required):');if(reason){await api(`/facts/${d.reviewFact}/review`,'POST',{status,reason});await loadWorkspace();}}
     if(d.respond||d.resolve){const response=prompt(d.resolve?'Resolution rationale:':'Response or availability (Not available / Not applicable / Will provide later):');if(response){await api(`/issues/${d.respond||d.resolve}/response`,'POST',{response,resolve:!!d.resolve,availability:document.querySelector(`[data-availability="${d.respond||d.resolve}"]`)?.value||"Not stated"});await loadWorkspace();}}
@@ -175,6 +192,20 @@
     if(d.snapshot){const data=await api(`/snapshots/${d.snapshot}`);const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='internal-analytical-snapshot.json';a.click();URL.revokeObjectURL(url);}
     if(d.revoke&&confirm('Revoke this user’s organization access and invalidate existing sessions?')){await api(`/tenants/${selectedTenant}/users/${d.revoke}`,'DELETE');await listUsers();}
   });});
+  $('file-delete-form').onsubmit=async e=>{
+    e.preventDefault();
+    const form=e.target, admin=isAdmin(), reason=form.elements.reason.value.trim();
+    const button=$('file-delete-submit');button.disabled=true;
+    try {
+      if(!reason)throw Error('Enter a reason.');
+      await api(`/versions/${form.dataset.version}/${admin?'delete':'deletion-request'}`,'POST',admin?
+        {reason,authorized:form.elements.policy.checked,backupAndRetrievalReviewed:form.elements.policy.checked}:{state:'Requested',note:reason});
+      $('file-delete-dialog').close();
+      await loadWorkspace();
+      $('message').textContent=admin?'File version deleted.':'Deletion request sent.';
+    }catch(err){$('file-delete-error').textContent=err.message;}
+    finally{button.disabled=false;}
+  };
   $('metadata-form').onsubmit=async e=>{e.preventDefault();try{const data=formData(e.target);data.categoryIds=split(data.categoryIds);data.propertyIds=new FormData(e.target).getAll('propertyIds');await api(`/documents/${editingDocument}`,'PUT',data);$('metadata-dialog').close();await loadWorkspace();}catch(err){$('metadata-error').textContent=err.message;}};
   function openFact(prior){const form=$('fact-form');form.reset();if(prior){for(const key of ['documentVersionId','propertyId','metricCode','value','textValue','unit','currency','period','asOfDate','basis','locator','certainty'])if(form.elements[key])form.elements[key].value=prior[key]??'';form.elements.supersedesId.value=prior.id;}else form.elements.supersedesId.value='';$('fact-error').textContent='';$('fact-dialog').showModal();}
   $('add-fact').onclick=()=>openFact();$('fact-form').onsubmit=async e=>{e.preventDefault();try{const data=formData(e.target);data.value=data.value===''?null:data.value;data.supersedesId=data.supersedesId||null;if(data.supersedesId){const prior=workspace.facts.find(f=>f.id===data.supersedesId);data.suggestedProperty='';data.sourceLabel=prior?.sourceLabel||'';}await api(`/tenants/${selectedTenant}/facts`,'POST',data);$('fact-dialog').close();await loadWorkspace();}catch(err){$('fact-error').textContent=err.message;}};

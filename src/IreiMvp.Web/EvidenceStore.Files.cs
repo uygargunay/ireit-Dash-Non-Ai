@@ -146,15 +146,35 @@ public sealed partial class EvidenceStore
         if (v.Processing != "Accepted" || v.DeletedAt is not null) throw new InvalidDataException("Source must be available and clear screening before context validation.");
         v.Validation = input.State; Audit(s, u, d.TenantId, "Source context reviewed", v.Id, input.State + ": " + input.Note); return true;
     }, ct);
+    private const string DeletionRequestKind = "File deletion requested";
+    public Task<bool> RequestDeletion(EvidenceUser actor, string version, string reason, CancellationToken ct) => Transaction(s =>
+    {
+        var u = Actor(s, actor);
+        var v = Version(s, u, version);
+        var d = Document(s, u, v.DocumentId);
+        if (string.IsNullOrWhiteSpace(reason) || reason.Length > 1000) throw new InvalidDataException("Give a deletion reason of up to 1,000 characters.");
+        if (v.DeletedAt is not null || d.SourceMode == "ClientHosted") throw new InvalidDataException("Select an uploaded file.");
+        if (s.Issues.Any(i => i.VersionId == v.Id && i.Kind == DeletionRequestKind && i.Status == "Open")) return true;
+        s.Issues.Add(new() { TenantId = d.TenantId, ScopeId = d.ScopeId, VersionId = v.Id, Kind = DeletionRequestKind,
+            Severity = "Informational", Owner = "IREI administrator", Question = reason.Trim() });
+        Audit(s, u, d.TenantId, DeletionRequestKind, v.Id);
+        return true;
+    }, ct);
     public Task<bool> DeleteSource(EvidenceUser actor, string version, EvidenceDeleteRequest input, CancellationToken ct) => Transaction(s =>
     {
         var u = Actor(s, actor); NeedAdmin(u); var v = Version(s, u, version); var d = Document(s, u, v.DocumentId); var t = Tenant(s, u, d.TenantId);
+        if (v.DeletedAt is not null) return true;
         if (!input.Authorized || !input.BackupAndRetrievalReviewed || string.IsNullOrWhiteSpace(input.Reason) || !t.Policy.BackupReviewed || string.IsNullOrWhiteSpace(t.Policy.AgreementReference)) throw new InvalidDataException("Deletion requires documented policy authority, reason and backup/retrieval review.");
         if (s.Facts.Any(f => f.DocumentVersionId == v.Id && f.Status == "Verified" && !s.Snapshots.Any(snap => snap.Facts.Any(saved => saved.Id == f.Id)))) throw new InvalidDataException("Freeze the latest verified factual records before deleting their temporary source copy.");
         if (s.Snapshots.Any(snap => snap.Manifest.Any(m => m.Id == v.Id)) && (!t.Policy.ClientPreservesExactVersions || string.IsNullOrWhiteSpace(t.Policy.ClientSourceLocation))) throw new InvalidDataException("Preserve and document exact-version client retrieval before deleting snapshot evidence.");
         v.DeletedAt = DateTimeOffset.UtcNow; v.Retention = "Deleted temporary copy";
         var otherReferences = s.Versions.Any(other => other.Id != v.Id && other.Hash == v.Hash && other.DeletedAt is null && s.Documents.Any(doc => doc.Id == other.DocumentId && doc.TenantId == d.TenantId));
         if (!otherReferences && v.Hash.Length > 0) File.Delete(BlobPath(t.Id, v.Hash));
-        Audit(s, u, t.Id, "Temporary source deletion authorized", v.Id, "Exact source reference retained; snapshots unchanged. Backup disposition remains governed by recorded policy."); return true;
+        foreach (var issue in s.Issues.Where(i => i.VersionId == v.Id && i.Kind == DeletionRequestKind && i.Status == "Open"))
+        {
+            issue.Status = "Resolved";
+            issue.Resolution = "Temporary source copy deleted.";
+        }
+        Audit(s, u, t.Id, "Temporary source deletion authorized", v.Id, input.Reason.Trim() + " · Exact source reference retained; snapshots unchanged. Backup disposition remains governed by recorded policy."); return true;
     }, ct);
 }
