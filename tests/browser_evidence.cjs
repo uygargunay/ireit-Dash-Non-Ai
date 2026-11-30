@@ -100,6 +100,8 @@ function otp(secret, offset = 0) {
  await client.setViewportSize({width:390,height:844});await client.locator('[data-tab=documents]').click();
  assert(await client.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2));await client.screenshot({path:dir+'/client-mobile.png',fullPage:true});
  const admin=client;await admin.locator('#logout').click();await admin.locator('#access').waitFor({state:'visible'});await admin.setViewportSize({width:1440,height:1000});await login(admin,'admin@example.test',true);
+ await admin.locator('[data-tab=data]').click();await admin.locator('#fact-table table').waitFor();
+ await admin.waitForFunction(()=>document.getElementById('fact-table').textContent.includes('CASH_BALANCE'));assert(await admin.locator('#fact-table').innerText().then(t=>t.includes('CASH_BALANCE')));await admin.screenshot({path:dir+'/analyst-data.png',fullPage:true});
  await admin.locator('[data-tab=documents]').click();
  await admin.locator('#add-directory').click();
  await admin.getByLabel('Folder name',{exact:true}).fill('Empty cleanup');
@@ -113,8 +115,6 @@ function otp(secret, offset = 0) {
  await admin.locator('#file-delete-form [name=policy]').check();
  await admin.locator('#file-delete-submit').click();
  await admin.getByRole('checkbox',{name:'Select folder Empty cleanup',exact:true}).waitFor({state:'detached'});
- await admin.locator('[data-tab=data]').click();await admin.locator('#fact-table table').waitFor();
- await admin.waitForFunction(()=>document.getElementById('fact-table').textContent.includes('CASH_BALANCE'));assert(await admin.locator('#fact-table').innerText().then(t=>t.includes('CASH_BALANCE')));await admin.screenshot({path:dir+'/analyst-data.png',fullPage:true});
  await admin.locator('[data-tab=documents]').click();await admin.locator('#upload-main').click();
  await admin.locator('#upload-files').setInputFiles(process.env.EVIDENCE_PDF_TEST_FILE);
  await admin.locator('#upload-form input[name=confirmedNoPersonalData]').check();
