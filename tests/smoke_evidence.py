@@ -492,6 +492,18 @@ def main():
             requests = [i for i in workspace(admin,a)["issues"] if i["versionId"] == version["id"] and i["kind"] == "File deletion requested"]
             check(len(requests) == 1 and requests[0]["status"] == "Open", "Repeated deletion requests create one scoped request")
             admin.call(f"/api/evidence/versions/{version['id']}/delete", {"reason":"Authorized synthetic disposal","authorized":True,"backupAndRetrievalReviewed":True}, status=400)
+            tree_url=folder_api+"/folders/delete"
+            nested_ids=[v["id"] for v in workspace(admin,a)["versions"] if v["folder"]=="Intake/FY24"]
+            deletion={"scopeId":"organization","roots":["Intake/FY24"],"folderPaths":["Intake/FY24/Empty"],"containedIds":nested_ids,"extraIds":[],"confirmation":{"reason":"Synthetic folder cleanup","authorized":True,"backupAndRetrievalReviewed":True}}
+            ca.call(tree_url,deletion,status=404)
+            admin.call(tree_url,{**deletion,"containedIds":[]},status=400)
+            admin.call(tree_url,{**deletion,"extraIds":[version["id"]]},status=400)
+            check(any(f["path"]=="Intake/FY24/Empty" for f in workspace(admin,a)["folders"]), "Blocked folder deletion preserves nested contents")
+            assert admin.call(tree_url,deletion)==len(nested_ids)
+            remaining=workspace(admin,a)
+            check(all(v["deletedAt"] for v in remaining["versions"] if v["id"] in nested_ids) and
+                  all(f["path"]!="Intake/FY24/Empty" for f in remaining["folders"]) and
+                  any(v["folder"]=="Intake/FY25" and not v["deletedAt"] for v in remaining["versions"]), "Deleting a folder removes its files and empty descendants and preserves siblings")
             check(True, 'Source deletion is blocked until the latest verified correction is frozen')
             admin.call(f"/api/evidence/tenants/{a['id']}/snapshots", {"cutoff":"2026-10-31","modelVersion":"TEST-MODEL/1","reportVersion":"2","scopeDescription":"Corrected synthetic baseline","facts":[{"id":correction["id"]}]})
             admin.call(f"/api/evidence/versions/{version['id']}/delete", {"reason":"Authorized synthetic disposal","authorized":True,"backupAndRetrievalReviewed":True})

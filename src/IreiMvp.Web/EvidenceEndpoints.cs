@@ -89,6 +89,7 @@ public static class EvidenceEndpoints
         g.MapPost("/versions/{version}/rescan", async (string version, HttpContext c, EvidenceStore store, CancellationToken ct) => Results.Ok(await store.Rescan(User(c), version, ct)));
         g.MapPost("/versions/{version}/validation", async (string version, EvidenceStatusRequest input, HttpContext c, EvidenceStore store, CancellationToken ct) => Results.Ok(await store.ReviewVersion(User(c), version, input, ct)));
         g.MapPost("/versions/{version}/deletion-request", async (string version, EvidenceStatusRequest input, HttpContext c, EvidenceStore store, CancellationToken ct) => Results.Ok(await store.RequestDeletion(User(c), version, input.Note, ct)));
+        g.MapPost("/tenants/{tenant}/folders/delete", async (string tenant, FolderDeletion input, HttpContext c, EvidenceStore store, CancellationToken ct) => Results.Ok(await store.DeleteFolders(User(c), tenant, input, ct)));
         g.MapPost("/versions/{version}/delete", async (string version, EvidenceDeleteRequest input, HttpContext c, EvidenceStore store, CancellationToken ct) => Results.Ok(await store.DeleteSource(User(c), version, input, ct)));
         g.MapGet("/metrics", () => Results.Ok(EvidenceMetrics.All));
         g.MapPost("/tenants/{tenant}/facts", async (string tenant, EvidenceFact input, HttpContext c, EvidenceStore store, CancellationToken ct) => Results.Ok(await store.AddFact(User(c), tenant, input, ct)));
