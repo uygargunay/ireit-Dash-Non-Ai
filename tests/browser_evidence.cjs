@@ -73,7 +73,7 @@ function otp(secret, offset = 0) {
    assert.equal(zip.suggestedFilename(),require('node:path').basename(folder)+'.zip');
    assert.equal(await zip.failure(),null);
    await client.locator('#subfolders button').filter({hasText:'2024'}).click();
-   assert.equal(await client.locator('#document-table tbody tr').count(),1);
+   assert.equal(await client.locator('#document-table tr').count(),1);
    await client.locator('#folder-nav button').first().click();
    await client.locator('#subfolders button').filter({hasText:'Financial records'}).click();
    await client.locator('#subfolders button').filter({hasText:require('node:path').basename(folder)}).click();
@@ -92,7 +92,8 @@ function otp(secret, offset = 0) {
    await deletion.locator('[name=reason]').fill('Synthetic filing correction');
    await deletion.getByRole('button',{name:'Request deletion',exact:true}).click();
    await client.waitForFunction(()=>document.querySelectorAll('#document-table [data-deletable]').length===0);
-   assert.equal(await client.getByText('Deletion requested',{exact:true}).count(),2);
+   await client.locator('#document-table [data-open-file]').first().click();
+   assert.equal(await client.locator('#file-details').getByText('Deletion requested',{exact:true}).count(),1);
    await client.locator('#folder-nav button').first().click();
    await client.locator('#filter-name').fill('');
  } finally {fs.rmSync(folder,{recursive:true,force:true});}
@@ -125,7 +126,7 @@ function otp(secret, offset = 0) {
  await admin.locator('#upload-form input[name=confirmedNoPersonalData]').check();
  await admin.locator('#start-upload').click();await admin.waitForFunction(()=>document.getElementById('upload-error').textContent.includes('Receipts saved'));
  await admin.locator('#upload-dialog [data-close]').click();
- const pdfrow=admin.locator('#document-table tr').filter({hasText:'browser-statements.pdf'});await pdfrow.getByText('View data preview',{exact:true}).click();
+ const pdfrow=admin.locator('#document-table tr').filter({hasText:'browser-statements.pdf'});assert(await admin.locator('#file-details').isHidden());await pdfrow.locator('[data-open-file]').click();await admin.locator('#file-details').getByText('View data preview',{exact:true}).click();
  await admin.locator('#data').waitFor({state:'visible'});assert.equal(await admin.locator('#fact-table tbody tr').count(),2);
  assert(await admin.locator('#data-preview').innerText().then(t=>t.includes('DRAFT')&&t.includes('Operating revenue')));
  await admin.getByText('Review a selected group together',{exact:true}).click();await admin.locator('#select-facts').click();assert.equal(await admin.locator('.fact-check:checked').count(),2);
@@ -134,7 +135,7 @@ function otp(secret, offset = 0) {
  await admin.locator('#select-facts').click();await admin.locator('#review-facts').click();await admin.locator('#batch-review-dialog').waitFor({state:'visible'});await admin.locator('#batch-review-form select[name=status]').selectOption('Qualified');await admin.locator('#batch-review-form textarea[name=reason]').fill('Synthetic group remains qualified for further review');await admin.locator('#batch-review-form input[name=confirmed]').check();await admin.locator('#batch-review-form button.primary').click();await admin.locator('#batch-review-dialog').waitFor({state:'hidden',timeout:10000}).catch(async e=>{throw Error(e.message+'; review error: '+await admin.locator('#batch-review-error').innerText());});
  assert.equal(await admin.locator('#fact-table tbody tr').count(),2);assert(await admin.locator('#fact-table').innerText().then(t=>t.includes('Qualified')&&t.includes('FY2026')));
  await admin.screenshot({path:dir+'/pdf-data-preview.png',fullPage:true});
- await admin.locator('[data-tab=documents]').click();await pdfrow.getByText('Read extracted text',{exact:true}).click();
+ await admin.locator('[data-tab=documents]').click();await pdfrow.locator('[data-open-file]').click();await admin.locator('#file-details').getByText('Read extracted text',{exact:true}).click();
  await admin.locator('#pdf-text-dialog').waitFor({state:'visible'});assert(await admin.locator('#pdf-text-content').innerText().then(t=>t.includes('Total revenue')&&t.includes('Page 2')));
  await admin.locator('#pdf-text-dialog [data-close]').click();
 
@@ -152,7 +153,7 @@ function otp(secret, offset = 0) {
  assert(await admin.locator('#policy-form').isVisible());
  assert(await admin.locator('#policy-form input[name=agreementReference]').evaluate(el=>el===document.activeElement));
  await admin.locator('[data-tab=documents]').click();
- await admin.locator('#document-table tr').filter({hasText:'browser-portfolio.csv'}).getByText('View data preview',{exact:true}).click();
+ await admin.locator('#document-table tr').filter({hasText:'browser-portfolio.csv'}).locator('[data-open-file]').click();await admin.locator('#file-details').getByText('View data preview',{exact:true}).click();
 
  // Start from the user's exact blocked state: extracted records, zero verified.
  await admin.locator('#go-v4').click();await admin.locator('#assessment-dialog').waitFor({state:'visible'});

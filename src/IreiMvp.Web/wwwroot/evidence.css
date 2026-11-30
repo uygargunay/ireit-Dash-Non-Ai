@@ -7,3 +7,25 @@
 #file-drop.drag{background:#e9f5f3}
 #folder-nav,#subfolders{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;margin:.7rem 0}
 #subfolders button{max-width:100%;overflow-wrap:anywhere}
+
+.explorer-layout{display:flex;gap:12px;align-items:flex-start;margin:12px 0 20px}
+.explorer-list{flex:1;min-width:0;background:white;border:1px solid #d7e1e8;border-radius:6px}
+.explorer-list table{width:100%;min-width:0;border-collapse:collapse}.explorer-list #subfolders{display:table-row-group}
+.explorer-list td,.explorer-list th{padding:6px 9px;text-align:left;vertical-align:middle}
+.explorer-list td:first-child{width:30px}.explorer-list input[type=checkbox]{width:16px;height:16px;margin:0}
+.explorer-list tbody tr:hover{background:#eef5fb}.explorer-list .active-file{background:#dcebf8}
+.explorer-list button.entry-name{display:inline-flex;gap:9px;align-items:center;border:0;background:transparent;color:inherit;padding:3px 0;font:inherit;text-align:left;overflow-wrap:anywhere}
+.folder-icon,.file-icon{display:inline-block;position:relative;flex:none}.folder-icon{width:18px;height:12px;background:#efc453;border-radius:2px}.folder-icon:before{content:"";position:absolute;top:-3px;width:8px;height:4px;background:#dbac38;border-radius:2px}
+.file-icon{width:13px;height:17px;border:1px solid #8395a6;background:white;border-radius:2px;margin:0 2px}.file-path{display:block;margin-left:26px}
+#file-details{width:min(320px,35%);padding:14px;background:white;border:1px solid #d7e1e8;border-radius:6px;overflow-wrap:anywhere}
+#file-details h3{margin-top:0}#close-file-details{float:right}.file-commands{display:flex;flex-wrap:wrap;gap:5px}.file-commands button{font-size:13px}
+#file-details dl{display:grid;grid-template-columns:auto 1fr;gap:5px 10px;font-size:13px}#file-details dt{font-weight:600}#file-details dd{margin:0}
+.file-search{max-width:320px}#folder-empty{padding-left:12px}
+@media(max-width:800px){.explorer-layout{display:block}#file-details{width:100%;margin-top:8px}.explorer-list th:nth-child(3),.explorer-list td:nth-child(3){display:none}}
+
+.explorer-toolbar,.explorer-location{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.explorer-toolbar button{padding:6px 10px;font-size:14px}
+.explorer-location{justify-content:space-between;margin:.75rem 0}.explorer-location input{width:min(100%,230px)}
+#file-drop.explorer-list{padding:0;margin:0;text-align:left;border:1px solid #d7e1e8;min-height:90px}
+#file-drop.explorer-list.drag{outline:2px dashed #31738b}
+#documents .file-filters{margin:.4rem 0;padding:.35rem .6rem}
