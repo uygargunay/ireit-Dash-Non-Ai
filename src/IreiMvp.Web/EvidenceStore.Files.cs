@@ -187,19 +187,77 @@ public sealed partial class EvidenceStore
     {
         var u = Actor(s, actor); NeedAdmin(u); var v = Version(s, u, version); var d = Document(s, u, v.DocumentId); var t = Tenant(s, u, d.TenantId);
         if (v.DeletedAt is not null) return true;
+        CheckDeletionAuthority(t,input);
+        CheckDeletable(s,t,v);
+        MarkDeleted(s,u,t,v,input);
+        var shared = s.Versions.Any(other => other.Hash == v.Hash && other.DeletedAt is null && s.Documents.Any(doc => doc.Id == other.DocumentId && doc.TenantId == t.Id));
+        if (!shared && v.Hash.Length > 0) File.Delete(BlobPath(t.Id,v.Hash));
+        return true;
+    }, ct);
+    private static void CheckDeletionAuthority(EvidenceTenant t, EvidenceDeleteRequest input)
+    {
         if (!input.Authorized || !input.BackupAndRetrievalReviewed || string.IsNullOrWhiteSpace(input.Reason)) throw new InvalidDataException("Enter a deletion reason and confirm authority and backup/retrieval review.");
         if (string.IsNullOrWhiteSpace(t.Policy.AgreementReference)) throw new InvalidDataException("Enter the agreement reference under Administration > Source custody and retention agreement.");
         if (!t.Policy.BackupReviewed) throw new InvalidDataException("Record the backup and deletion obligations review under Administration > Source custody and retention agreement.");
+    }
+    private static void CheckDeletable(EvidenceState s,EvidenceTenant t,EvidenceVersion v)
+    {
         if (s.Facts.Any(f => f.DocumentVersionId == v.Id && f.Status == "Verified" && !s.Snapshots.Any(snap => snap.Facts.Any(saved => saved.Id == f.Id)))) throw new InvalidDataException("Freeze the latest verified factual records before deleting their temporary source copy.");
         if (s.Snapshots.Any(snap => snap.Manifest.Any(m => m.Id == v.Id)) && (!t.Policy.ClientPreservesExactVersions || string.IsNullOrWhiteSpace(t.Policy.ClientSourceLocation))) throw new InvalidDataException("Preserve and document exact-version client retrieval before deleting snapshot evidence.");
+    }
+    private static void MarkDeleted(EvidenceState s,EvidenceUser u,EvidenceTenant t,EvidenceVersion v,EvidenceDeleteRequest input)
+    {
         v.DeletedAt = DateTimeOffset.UtcNow; v.Retention = "Deleted temporary copy";
-        var otherReferences = s.Versions.Any(other => other.Id != v.Id && other.Hash == v.Hash && other.DeletedAt is null && s.Documents.Any(doc => doc.Id == other.DocumentId && doc.TenantId == d.TenantId));
-        if (!otherReferences && v.Hash.Length > 0) File.Delete(BlobPath(t.Id, v.Hash));
         foreach (var issue in s.Issues.Where(i => i.VersionId == v.Id && i.Kind == DeletionRequestKind && i.Status == "Open"))
         {
             issue.Status = "Resolved";
             issue.Resolution = "Temporary source copy deleted.";
         }
-        Audit(s, u, t.Id, "Temporary source deletion authorized", v.Id, input.Reason.Trim() + " · Exact source reference retained; snapshots unchanged. Backup disposition remains governed by recorded policy."); return true;
-    }, ct);
+        Audit(s, u, t.Id, "Temporary source deletion authorized", v.Id, input.Reason.Trim() + " · Exact source reference retained; snapshots unchanged. Backup disposition remains governed by recorded policy.");
+    }
+    public async Task<int> DeleteFolders(EvidenceUser actor,string tenant,FolderDeletion input,CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            var s = await Load(ct);
+            var u = Actor(s,actor); NeedAdmin(u);
+            var t = Tenant(s,u,tenant); ScopeAllowed(t,u,input.ScopeId);
+            CheckDeletionAuthority(t,input.Confirmation);
+            if (input.Roots.Length == 0 || input.Roots.Any(p => string.IsNullOrEmpty(p) || !ValidFolderPath(p)))
+                throw new InvalidDataException("Select a folder inside Files.");
+            bool Inside(string path) => input.Roots.Any(root => path == root || path.StartsWith(root + "/",StringComparison.Ordinal));
+            var folders = s.Folders.Where(f => f.TenantId == tenant && f.ScopeId == input.ScopeId && Inside(f.Path)).ToArray();
+            var docs = s.Documents.Where(d => d.TenantId == tenant && d.ScopeId == input.ScopeId && d.SourceMode == "TemporaryUpload").Select(d=>d.Id).ToHashSet();
+            var live = s.Versions.Where(v => docs.Contains(v.DocumentId) && v.DeletedAt is null).ToArray();
+            var contained = live.Where(v=>Inside(v.Folder)).ToArray();
+            if (!folders.Select(f=>f.Path).ToHashSet().SetEquals(input.FolderPaths) || !contained.Select(v=>v.Id).ToHashSet().SetEquals(input.ContainedIds))
+                throw new InvalidDataException("Folder contents changed. Refresh Files and review the selection again.");
+            var extras = input.ExtraIds.ToHashSet();
+            var targets = contained.Concat(live.Where(v=>extras.Contains(v.Id))).DistinctBy(v=>v.Id).ToArray();
+            if (extras.Except(targets.Select(v=>v.Id)).Any()) throw new EvidenceDeniedException();
+            if (s.Reservations.Any(r=>r.TenantId==tenant && r.ScopeId==input.ScopeId && r.Expires>DateTimeOffset.UtcNow &&
+                r.Files.Any(f=>Inside(f.Folder) && f.State=="Queued")))
+                throw new InvalidDataException("An upload to this folder is in progress. Finish or cancel it before deleting.");
+            // Imported ancestors can exist only through the paths of their children.
+            foreach (var root in input.Roots)
+            {
+                var slash=root.LastIndexOf('/');
+                if (slash < 0 || !folders.Any(f=>f.Path==root || f.Path.StartsWith(root+"/",StringComparison.Ordinal)) &&
+                    !contained.Any(v=>v.Folder==root || v.Folder.StartsWith(root+"/",StringComparison.Ordinal))) continue;
+                var parent=new EvidenceFolder(tenant,input.ScopeId,root[..slash]);
+                if (!Inside(parent.Path) && !s.Folders.Contains(parent)) s.Folders.Add(parent);
+            }
+            foreach (var v in targets) CheckDeletable(s,t,v);
+            foreach (var v in targets) MarkDeleted(s,u,t,v,input.Confirmation);
+            s.Folders.RemoveAll(f=>f.TenantId==tenant && f.ScopeId==input.ScopeId && Inside(f.Path));
+            foreach (var root in input.Roots) Audit(s,u,tenant,"Folder deleted",input.ScopeId,root);
+            var tenantDocs=s.Documents.Where(d=>d.TenantId==tenant).Select(d=>d.Id).ToHashSet();
+            var retained=s.Versions.Where(v=>tenantDocs.Contains(v.DocumentId)&&v.DeletedAt is null).Select(v=>v.Hash).ToHashSet();
+            await Save(s,ct);
+            foreach (var hash in targets.Select(v=>v.Hash).Distinct().Where(h=>h.Length>0 && !retained.Contains(h))) File.Delete(BlobPath(tenant,hash));
+            return targets.Length;
+        }
+        finally { gate.Release(); }
+    }
 }

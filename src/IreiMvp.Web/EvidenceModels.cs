@@ -280,6 +280,7 @@ public sealed record EvidenceAcceptInvite(string Token, string Password, string 
 public sealed record EvidenceMetadata(string[] CategoryIds, string[] PropertyIds, string ReportingPeriod, string Coverage, string Notes);
 public sealed record EvidenceStatusRequest(string State, string Note);
 public sealed record EvidenceFactReview(string Status, string Reason);
+public sealed record FolderDeletion(string ScopeId, string[] Roots, string[] FolderPaths, string[] ContainedIds, string[] ExtraIds, EvidenceDeleteRequest Confirmation);
 public sealed record EvidenceDeleteRequest(string Reason, bool Authorized, bool BackupAndRetrievalReviewed);
 public sealed record EvidenceValidationRequest(string SnapshotId, string Decision, string Note, bool AuthorizePublication);
 public sealed record EvidenceMetric(string Code, string Label, string Unit);

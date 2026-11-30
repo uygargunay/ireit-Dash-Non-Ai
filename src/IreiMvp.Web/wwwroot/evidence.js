@@ -59,7 +59,7 @@
   function canSelectForDeletion(version,doc){
     return doc.sourceMode!=='ClientHosted' && (isAdmin() || !workspace.issues.some(i=>i.versionId===version.id && i.kind==='File deletion requested' && i.status==='Open'));
   }
-  function visibleChoices(){return [...$('document-table').querySelectorAll('[data-deletable]')];}
+  function visibleChoices(){return [...document.querySelectorAll('#document-table [data-deletable], #subfolders [data-folder-check]')];}
   function updateFileSelection(){
     const choices=visibleChoices(), count=choices.filter(box=>box.checked).length;
     const all=$('select-visible-files');
@@ -73,7 +73,12 @@
     visibleChoices().forEach(box=>box.checked=e.target.checked);updateFileSelection();
   };
   $('document-table').onchange=updateFileSelection;
-  $('delete-selected').onclick=()=>openDeletion(visibleChoices().filter(box=>box.checked).map(box=>box.value));
+  $('subfolders').onchange=updateFileSelection;
+  $('delete-selected').onclick=()=>{
+    const selected=visibleChoices().filter(box=>box.checked);
+    openDeletion(selected.filter(box=>!box.hasAttribute('data-folder-check')).map(box=>box.value),
+      selected.filter(box=>box.hasAttribute('data-folder-check')).map(box=>box.value));
+  };
   function renderDocuments(){
     const docs=workspace.documents.filter(d=>d.scopeId===scope()&&(!$('filter-category').value||d.categoryIds.includes($('filter-category').value))&&(!$('filter-property').value||d.propertyIds.includes($('filter-property').value)));
     const scoped = workspace.versions.filter(v=>!v.deletedAt && docs.some(d=>d.id===v.documentId));
@@ -83,7 +88,7 @@
     const folders = new Set(paths.filter(path=>path.startsWith(prefix)&&path!==currentFolder).map(path=>path.slice(prefix.length).split('/')[0]));
     const parts = currentFolder ? currentFolder.split('/') : [];
     $('folder-nav').innerHTML=['All files',...parts].map((name,i)=>`<button data-folder="${esc(parts.slice(0,i).join('/'))}">${esc(name)}</button>`).join(' / ');
-    $('subfolders').innerHTML=[...folders].sort().map(name=>`<button data-folder="${esc(prefix+name)}">📁 ${esc(name)}</button>`).join('');
+    $('subfolders').innerHTML=[...folders].sort().map(name=>`<span>${isAdmin()?`<input type="checkbox" data-folder-check value="${esc(prefix+name)}" aria-label="Select folder ${esc(name)}">`: ''}<button data-folder="${esc(prefix+name)}">📁 ${esc(name)}</button></span>`).join('');
     const searching = ['filter-name','filter-period','filter-status','filter-category','filter-property'].some(id=>$(id).value);
     const versions=scoped.filter(v=>(searching ? (v.folder||'').startsWith(prefix) : (v.folder||'')===currentFolder)&&docs.some(d=>d.id===v.documentId)&&(v.reportingPeriod||docs.find(d=>d.id===v.documentId)?.reportingPeriod||'').toLowerCase().includes($('filter-period').value.toLowerCase())&&v.name.toLowerCase().includes($('filter-name').value.toLowerCase())&&(!$('filter-status').value||[v.validation,v.processing].includes($('filter-status').value)||($('filter-status').value==='Needs attention'&&(['Rejected','Quarantined'].includes(v.processing)||!docs.find(d=>d.id===v.documentId)?.categoryIds.length))));
     $('document-table').innerHTML=`<p>${versions.length} matching versions. Uploaded content remains unverified until a separate factual review.</p><table><thead><tr><th>Select</th><th>Document</th><th>Associations</th><th>Processing / evidence</th><th>Actions</th></tr></thead><tbody>${versions.map(v=>{const d=docs.find(d=>d.id===v.documentId);const available=workspace.sourceAvailability.find(a=>a.id===v.id)?.available;return `<tr><td><input type="checkbox" class="source-check" value="${v.id}" aria-label="Select ${esc(v.name)}" ${canSelectForDeletion(v,d)?'data-deletable':(isStaff()?'':'disabled')}></td><td><b>${esc(v.name)}</b><br>${esc(v.folder||'All files')} · Version ${v.number} · ${size(v.size)}<br><small>${esc(v.uploadedAt)}<br>ID ${esc(v.id)}</small></td><td>${esc(d.categoryIds.join(', ')||'To be categorized')}<br>${esc(v.reportingPeriod||d.reportingPeriod||'Period not yet supplied')}<br>${esc(d.propertyIds.map(id=>workspace.properties.find(p=>p.id===id)?.name||id).join(', ')||'Property mapping pending / organization-wide')}<br><small>${esc(d.coverage)} · ${esc(d.scopeId)}</small></td><td>${esc(v.processing)}<br>${esc(v.validation)}<br>${v.extraction?esc(v.extraction.state):'Not extracted'}<br><small>${esc(v.message)}<br>${available?'Source reference available':'Source copy unavailable; see retention/retrieval protocol'}<br>${esc(v.retention)}</small></td><td>${d.sourceMode==='ClientHosted'?'':deletionAction(v)}${v.processing==='Accepted'&&!v.deletedAt?`<button data-download="${v.id}">Download source</button>`:''}<button data-metadata="${d.id}">Edit associations</button><button data-unavailable="${v.id}">Report privacy concern / revoke reference</button>${isStaff()&&v.processing==='Accepted'?`<button data-review-version="${v.id}">Review source context</button>`:''}${isStaff()&&['.csv','.xlsx','.pdf'].includes(v.extension)&&v.processing==='Accepted'?`<button data-import="${v.id}">Extract data / refresh preview</button>${v.extension==='.pdf'?`<button data-pdf-text="${v.id}">Read extracted text</button>`:''}`:''}${isStaff()&&v.extraction?`<button data-preview="${v.id}">View data preview</button>`:''}${isAdmin()?`<button data-rescan="${v.id}">Retry screening</button>`:''}</td></tr>`;}).join('')}</tbody></table>`;
@@ -277,15 +282,24 @@
     if(d.snapshot){const data=await api(`/snapshots/${d.snapshot}`);const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='internal-analytical-snapshot.json';a.click();URL.revokeObjectURL(url);}
     if(d.revoke&&confirm('Revoke this user’s organization access and invalidate existing sessions?')){await api(`/tenants/${selectedTenant}/users/${d.revoke}`,'DELETE');await listUsers();}
   });});
-  let deletionTargets=[];
+  let deletionTargets=[], folderDeletion=null;
   function fileLabel(v){return [v.folder,v.name].filter(Boolean).join('/')+' · Version '+v.number;}
-  function openDeletion(ids){
-    if(!ids.length)return;
+  function openDeletion(ids,roots=[]){
+    if(!ids.length&&!roots.length)return;
+    folderDeletion=null;
+    if(roots.length){
+      const inside=path=>roots.some(root=>path===root||path.startsWith(root+'/'));
+      const docs=new Set(workspace.documents.filter(d=>d.scopeId===scope()&&d.sourceMode==='TemporaryUpload').map(d=>d.id));
+      const containedIds=workspace.versions.filter(v=>!v.deletedAt&&docs.has(v.documentId)&&inside(v.folder||'')).map(v=>v.id);
+      const folderPaths=workspace.folders.filter(f=>f.scopeId===scope()&&inside(f.path)).map(f=>f.path);
+      folderDeletion={scopeId:scope(),roots,folderPaths,containedIds,extraIds:ids};
+      ids=[...new Set([...ids,...containedIds])];
+    }
     const versions=new Map(workspace.versions.map(v=>[v.id,v]));
     deletionTargets=ids.map(id=>versions.get(id));
     const form=$('file-delete-form');form.reset();
-    $('file-delete-target').innerHTML=deletionTargets.map(v=>`<li>${esc(fileLabel(v))}</li>`).join('');
-    const label=isAdmin()?(ids.length===1?'Delete file':`Delete ${ids.length} file versions`):'Request deletion';
+    $('file-delete-target').innerHTML=roots.map(path=>`<li>Folder: ${esc(path)} (including all subfolders)</li>`).join('')+deletionTargets.map(v=>`<li>${esc(fileLabel(v))}</li>`).join('');
+    const label=roots.length?`Delete ${roots.length} selected folder(s) and ${ids.length} file version(s)`:isAdmin()?(ids.length===1?'Delete file':`Delete ${ids.length} file versions`):'Request deletion';
     $('file-delete-title').textContent=label;$('file-delete-submit').textContent=label;
     $('file-delete-policy').hidden=!isAdmin();form.elements.policy.required=isAdmin();
     $('file-delete-description').textContent=isAdmin()?'Each selected version will be removed from Files. Receipts and frozen snapshots are retained.':'An IREI administrator will review your request. Track each file in Questions.';
@@ -321,6 +335,10 @@
     const errors=new Map(), failed=[];
     try {
       const body=admin?{reason,authorized:form.elements.policy.checked,backupAndRetrievalReviewed:form.elements.policy.checked}:{state:'Requested',note:reason};
+      if(folderDeletion){
+        await api(`/tenants/${selectedTenant}/folders/delete`,'POST',{...folderDeletion,confirmation:body});
+        dialog.close();await loadWorkspace();$('message').textContent='Selected folders and file versions deleted.';return;
+      }
       for(const [index,v] of deletionTargets.entries()){
         $('file-delete-error').textContent=`Processing ${index+1} of ${deletionTargets.length}`;
         try{await api(`/versions/${v.id}/${admin?'delete':'deletion-request'}`,'POST',body);}
@@ -335,7 +353,7 @@
         button.textContent='Retry remaining files';$('file-delete-title').textContent='Files needing attention';
       }else dialog.close();
       await loadWorkspace();
-    }catch(err){$('message').textContent+=' '+err.message;}
+    }catch(err){$('file-delete-error').textContent=err.message;$('message').textContent=err.message;}
     finally{button.disabled=false;cancel.disabled=false;dialog.oncancel=null;}
   };
   $('metadata-form').onsubmit=async e=>{e.preventDefault();try{const data=formData(e.target);data.categoryIds=split(data.categoryIds);data.propertyIds=new FormData(e.target).getAll('propertyIds');await api(`/documents/${editingDocument}`,'PUT',data);$('metadata-dialog').close();await loadWorkspace();}catch(err){$('metadata-error').textContent=err.message;}};
