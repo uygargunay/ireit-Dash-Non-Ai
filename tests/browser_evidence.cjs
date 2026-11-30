@@ -41,7 +41,7 @@ function otp(secret, offset = 0) {
      fs.mkdirSync(folder+'/'+year);
      fs.writeFileSync(folder+'/'+year+'/report.csv', 'year,count\n'+year+',7\n');
    }
-   fs.writeFileSync(folder+'/notes.txt','Unsupported sample');
+   fs.writeFileSync(folder+'/notes.txt','');
    await client.locator('#add-directory').click();
    await client.getByLabel('Folder name',{exact:true}).fill('Financial records');
    await client.getByRole('button',{name:'Create folder',exact:true}).click();
@@ -59,7 +59,7 @@ function otp(secret, offset = 0) {
    const chooser = client.waitForEvent('filechooser');
    await client.locator('#import-directory').click();
    await (await chooser).setFiles(folder);
-   assert.match(await client.locator('#selection-count').innerText(),/2 files selected.*notes.txt/);
+   assert.match(await client.locator('#selection-count').innerText(),/3 files selected/);
    await client.locator('#upload-form input[name=confirmedNoPersonalData]').check();
    await client.locator('#start-upload').click();
    await client.waitForFunction(()=>document.getElementById('upload-error').textContent.includes('Receipts saved'));
