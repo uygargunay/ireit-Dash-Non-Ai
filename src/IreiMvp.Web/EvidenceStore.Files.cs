@@ -77,8 +77,8 @@ public sealed partial class EvidenceStore
         if (input.Coverage is not ("Partial" or "Complete")) throw new InvalidDataException("Select partial or complete coverage.");
         if (!config.Prototype && (!config.InfrastructureSpendBlocked || !t.Policy.WrittenAuthority || !t.Policy.SecurityApproved || !t.Policy.BackupReviewed || t.Policy.ApprovedAt is null || string.IsNullOrWhiteSpace(t.Policy.AgreementReference) || string.IsNullOrWhiteSpace(t.Policy.HostingLocation) || string.IsNullOrWhiteSpace(t.Policy.ProcessorsAndBackups)))
             throw new InvalidDataException("Confidential intake is blocked until hosting, security, authority, backup and retention agreements are recorded. Use approved client-hosted sharing in the interim.");
-        if (input.Files.Count is < 1 || input.Files.Count > config.BatchFileLimit || input.Files.Any(f => f.Size <= 0 || f.Size > config.FileLimitBytes || f.Name.Length > 200 || f.Name.Contains('\r') || f.Name.Contains('\n') || f.Name != Path.GetFileName(f.Name) || !EvidenceFiles.Types.ContainsKey(Path.GetExtension(f.Name))))
-            throw new InvalidDataException("Check file types, filenames and per-file/batch limits. Split the package or contact support for an approved alternate transfer.");
+        if (input.Files.Count is < 1 || input.Files.Count > config.BatchFileLimit || input.Files.Any(f => f.Size < 0 || f.Size > config.FileLimitBytes || f.Name.Length is 0 or > 255 || f.Name.Contains('/') || !ValidFolderPath(f.Name)))
+            throw new InvalidDataException("Check filenames and per-file/batch limits. Split the package or contact support for an approved alternate transfer.");
         if (input.Files.Any(f => !ValidFolderPath(f.Folder)))
             throw new InvalidDataException("Select a folder with valid relative names.");
         var amount = input.Files.Sum(f => f.Size + 29);
@@ -97,7 +97,7 @@ public sealed partial class EvidenceStore
         var t = Tenant(s, u, r.TenantId); ScopeAllowed(t, u, r.ScopeId);
         if (index < 0 || index >= r.Files.Count) throw new EvidenceDeniedException();
         var transfer = r.Files[index]; if (transfer.State is "Uploaded" or "Duplicate" or "Quarantined" or "Rejected") return (object)Clone(transfer);
-        if (length != transfer.Size)
+        if ((length ?? -1) != transfer.Size && !(length is null && transfer.Size == 0))
         { transfer.State = "Failed"; transfer.Message = "Transfer size does not match the reservation; retry this file with its exact bytes."; Audit(s, u, t.Id, "Transfer failed size check", r.Id); return (object)Clone(transfer); }
         try
         {
@@ -105,7 +105,7 @@ public sealed partial class EvidenceStore
             while ((count = await input.ReadAsync(buffer, ct)) > 0) { if (memory.Length + count > transfer.Size) throw new InvalidDataException("Transfer exceeded its reserved limit."); await memory.WriteAsync(buffer.AsMemory(0, count), ct); }
             if (memory.Length != transfer.Size) throw new InvalidDataException("Transfer incomplete; retry this file.");
             var data = memory.ToArray(); var hash = Convert.ToHexString(SHA256.HashData(data));
-            var duplicate = s.Versions.FirstOrDefault(v => v.Hash == hash && v.Folder == transfer.Folder && (transfer.Folder.Length == 0 || v.Name == transfer.Name) && v.DeletedAt is null && s.Documents.Any(d => d.Id == v.DocumentId && d.TenantId == t.Id && d.ScopeId == r.ScopeId && Scope(u, t.Id, d.ScopeId)));
+            var duplicate = s.Versions.FirstOrDefault(v => v.Hash == hash && v.Folder == transfer.Folder && v.Name == transfer.Name && v.DeletedAt is null && s.Documents.Any(d => d.Id == v.DocumentId && d.TenantId == t.Id && d.ScopeId == r.ScopeId && Scope(u, t.Id, d.ScopeId)));
             if (duplicate is not null && !r.DeliberateNewVersion && r.ExistingDocumentId is null)
             {
                 var d = Document(s, u, duplicate.DocumentId); s.DocumentHistory.Add(new(Clone(d), u.Id, DateTimeOffset.UtcNow));

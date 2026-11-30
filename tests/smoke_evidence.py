@@ -380,6 +380,13 @@ def main():
                     check("Intake/FY24/Empty/" in z.namelist() and all(z.read(path+"/report.csv")==contents for path in locations), "ZIP preserves folder names, empty directories and identical files in distinct paths")
             with zipfile.ZipFile(io.BytesIO(ca.call(url+"&folder=Intake/FY24",raw=True))) as z:
                 check(set(z.namelist())=={"FY24/","FY24/Empty/","FY24/report.csv"}, "Nested folder downloads start at the selected folder")
+            samples=[("Document 1.txt",b""),("Document 1 - Copy.txt",b""),("notes.txt",b"original text"),("README",b"plain"),("sample.bin",bytes(range(256)))]
+            tree="TextFolder/2025"
+            receipt=ca.call("/api/evidence/uploads/prepare",{"tenantId":a["id"],"scopeId":"organization","categoryIds":[],"coverage":"Partial","confirmedNoPersonalData":True,"files":[{"folder":tree,"name":name,"size":len(data)} for name,data in samples]})
+            for i,(_,data) in enumerate(samples):
+                assert ca.call(f"/api/evidence/uploads/{receipt['id']}/{i}",data)["state"]=="Uploaded"
+            with zipfile.ZipFile(io.BytesIO(ca.call(url+"&folder=TextFolder",raw=True))) as z:
+                check(all(z.read(tree+"/"+name)==data for name,data in samples),"Folder ZIP preserves empty copies, text, extensionless and binary files byte for byte")
             retry_data=b'%PDF-1.4\nRETRY SYNTHETIC\n%%EOF'
             partial=prepare(ca,a,[('retry.pdf',retry_data),('invalid.pdf',b'wrong signature')])
             first=ca.call(f"/api/evidence/uploads/{partial['id']}/0",retry_data[:-3])

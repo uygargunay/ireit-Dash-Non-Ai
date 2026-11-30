@@ -159,7 +159,7 @@
         try{
           const result=await uploadOne(file,batch.receipt.id,i,row);
           batch.receipt.files[i]=result;line.textContent=result.state+' · '+result.message;
-          if(isStaff()&&$('extract-upload').checked&&result.state==='Uploaded'&&result.versionId){
+          if(isStaff()&&$('extract-upload').checked&&result.state==='Uploaded'&&result.versionId&&file.size>0&&/\.(csv|xlsx|pdf)$/i.test(file.name)){
             try{await api(`/versions/${result.versionId}/import`,'POST',{});}catch(err){line.textContent+=' · Extraction needs attention: '+err.message;}
           }
         }catch(err){batch.receipt.files[i].state='Failed';line.textContent=err.message;}
@@ -174,14 +174,13 @@
     if($('start-upload').disabled)return;
     uploadBatches=[];
     pickedDirectories=directories.map(path=>[currentFolder,path].filter(Boolean).join('/'));
-    const supported = items.filter(({file})=>file.size>0 && /\.(pdf|xlsx?|csv|docx?)$/i.test(file.name));
-    picked = supported.map(({file,folder})=>({file,folder:[currentFolder,folder].filter(Boolean).join('/')}));
+    picked = items.map(({file,folder})=>({file,folder:[currentFolder,folder].filter(Boolean).join('/')}));
     transfer = null;
     $('start-upload').textContent='Upload files';
-    const accepted = new Set(supported);
-    const skipped = items.filter(item=>!accepted.has(item));
-    $('selection-count').textContent=`${supported.length} files selected`+(directories.length?` · ${directories.length} empty folders`:'')+(skipped.length?` · Skipped empty or unsupported files: ${skipped.map(i=>i.file.name).join(', ')}`:'');
+    $('selection-count').textContent=`${picked.length} files selected`+(directories.length?` · ${directories.length} empty folders`:'');
+
   }
+  $('choose-upload-files').onclick=()=>$('upload-files').click();
   $('upload-files').onchange=e=>selectFiles(Array.from(e.target.files,file=>({file,folder:''})));
   $('directory-input').onchange=e=>selectFiles(Array.from(e.target.files,file=>({file,folder:file.webkitRelativePath.split('/').slice(0,-1).join('/')})));
   async function collectEntry(entry,folder,items,empty) {

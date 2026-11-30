@@ -15,11 +15,12 @@ public sealed class EvidenceFiles(IOptions<EvidenceOptions> options)
     public async Task<(string Processing, string Message, string Mime)> Inspect(byte[] bytes, string name, CancellationToken ct)
     {
         var extension = Path.GetExtension(name).ToLowerInvariant();
-        if (!Types.TryGetValue(extension, out var mime)) return ("Rejected", "Use PDF, XLS/XLSX, CSV or DOC/DOCX.", "application/octet-stream");
+        var mime = Types.GetValueOrDefault(extension, "application/octet-stream");
         var text = "";
         try
         {
-            if (extension is ".xlsx" or ".docx")
+            if (bytes.Length == 0) { /* Preserve an empty source exactly as supplied. */ }
+            else if (extension is ".xlsx" or ".docx")
             {
                 using var memory = new MemoryStream(bytes); using var zip = new ZipArchive(memory, ZipArchiveMode.Read);
                 if (zip.Entries.Count > 5000 || zip.Entries.Sum(e => e.Length) > 100 * 1024 * 1024) return ("Rejected", "Expanded document exceeds safe limits. Split the file or contact support.", mime);
@@ -37,8 +38,13 @@ public sealed class EvidenceFiles(IOptions<EvidenceOptions> options)
             else if (extension is ".xls" or ".doc")
             { if (bytes.Length < 8 || !bytes.AsSpan(0, 8).SequenceEqual(new byte[] { 0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1 })) return ("Rejected", "File signature does not match legacy Office. Convert to XLSX/DOCX.", mime);
                 text = Encoding.Unicode.GetString(bytes); if (text.Contains("EncryptedPackage", StringComparison.OrdinalIgnoreCase)) return ("Quarantined", "Encrypted Office file needs a reviewed conversion.", mime); }
-            else
+            else if (extension == ".csv")
             { text = new UTF8Encoding(false, true).GetString(bytes); if (text.Contains('\0')) return ("Rejected", "CSV must be UTF-8 text. Export a new copy.", mime); }
+            else
+            {
+                using var reader = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                text = await reader.ReadToEndAsync(ct);
+            }
         }
         catch (Exception e) when (e is InvalidDataException or IOException or DecoderFallbackException)
         { return ("Rejected", "The document could not be read. Save or convert a new copy.", mime); }
