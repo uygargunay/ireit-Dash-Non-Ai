@@ -77,6 +77,7 @@
   function renderDocuments(){
     const docs=workspace.documents.filter(d=>d.scopeId===scope()&&(!$('filter-category').value||d.categoryIds.includes($('filter-category').value))&&(!$('filter-property').value||d.propertyIds.includes($('filter-property').value)));
     const scoped = workspace.versions.filter(v=>!v.deletedAt && docs.some(d=>d.id===v.documentId));
+    $('download-current').hidden=!currentFolder;
     const prefix = currentFolder ? currentFolder+'/' : '';
     const paths=[...workspace.folders.filter(f=>f.scopeId===scope()).map(f=>f.path), ...scoped.map(v=>v.folder||'')];
     const folders = new Set(paths.filter(path=>path.startsWith(prefix)&&path!==currentFolder).map(path=>path.slice(prefix.length).split('/')[0]));
@@ -126,32 +127,71 @@
     $('issues').innerHTML=rows.slice(issuePage*50,(issuePage+1)*50).map(i=>`<article class="card"><span class="badge">${i.contextPending?'Original extraction flag':esc(i.status)+' · '+esc(i.severity)} · ${esc(i.availability)}</span><h3>${esc(i.kind)}</h3><p>${esc(i.question)}</p><p><small>Owner ${esc(i.owner||'To assign')} · Due ${esc(i.dueDate||'To confirm')}</small></p><p>${esc(i.response)}</p>${i.resolution?`<p>Resolution: ${esc(i.resolution)}</p>`:''}<label>Availability<select data-availability="${i.id}">${["Not stated","Not available","Not applicable","Will provide later","Provided","Clarification required"].map(v=>`<option ${i.availability===v?"selected":""}>${esc(v)}</option>`).join("")}</select></label><button data-respond="${i.id}">Respond</button>${isStaff()?`<button data-resolve="${i.id}">Resolve with rationale</button>`:''}</article>`).join('')||'<p>No clarification requests recorded.</p>'; }
   async function download(path,name){const response=await fetch(endpoint(path),{credentials:'same-origin'});if(!response.ok){const data=await response.json();throw Error(data.error||'Download unavailable');}const url=URL.createObjectURL(await response.blob());const link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   async function prepareDownload(versionIds,archive){const selection=await api('/downloads','POST',{tenantId:selectedTenant,versionIds,categoryId:archive?$('filter-category').value:'',propertyId:archive?$('filter-property').value:'',reportingPeriod:archive?$('filter-period').value:'',archive});for(const part of selection.parts)await download(`/downloads/${encodeURIComponent(part.token)}`,archive?`evidence-part-${part.part}.zip`:(workspace.versions.find(v=>v.id===versionIds[0])?.name||'source'));}
-  function openUpload(category){$('upload-destination').textContent='Destination: All files'+(currentFolder?' / '+currentFolder:'');picked=[];$('selection-count').textContent='';$('start-upload').textContent='Upload files';$('upload-form').reset();$('upload-form').elements.category.value=category;$('upload-error').textContent='';$('transfer-progress').innerHTML='';$('start-upload').disabled=false;$('upload-limits').textContent=`Per file ${size(session.limits.fileLimitBytes)} · per batch ${size(session.limits.batchLimitBytes)} · up to ${session.limits.batchFileLimit} files.`;transfer=null;cancelled=false;$('upload-dialog').showModal();}
-  function uploadOne(file,id,index){return new Promise((resolve,reject)=>{const xhr=new XMLHttpRequest();activeXhr=xhr;xhr.open('POST',endpoint(`/uploads/${id}/${index}`));xhr.setRequestHeader('X-CSRF-Token',session.csrf);xhr.setRequestHeader('Content-Type','application/octet-stream');xhr.upload.onprogress=e=>{const line=$(`progress-${index}`);if(line&&e.lengthComputable)line.querySelector('progress').value=e.loaded/e.total;};xhr.onload=()=>{let data;try{data=JSON.parse(xhr.responseText);}catch{reject(Error('Transfer response unavailable; refresh receipts before retrying.'));return;}if(xhr.status>=200&&xhr.status<300)resolve(data);else reject(Error(data.error||'Transfer failed; retry this file.'));};xhr.onerror=()=>reject(Error('Connection lost. Successful files remain saved; retry failed transfers.'));xhr.onabort=()=>reject(Error('Transfer cancelled.'));xhr.send(file);});}
-  $('upload-form').onsubmit=async e=>{e.preventDefault();$('upload-error').textContent='';const form=e.target;const files=picked.map(item=>item.file);if(!files.length){$('upload-error').textContent='Choose files to upload.';return;}$('start-upload').disabled=true;cancelled=false;try{
-    if(!transfer){const data=formData(form);transfer=await api('/uploads/prepare','POST',{tenantId:selectedTenant,scopeId:scope(),categoryIds:data.category?[data.category]:[],propertyIds:[],reportingPeriod:data.reportingPeriod,documentDate:data.documentDate,coverage:data.coverage,notes:data.notes,existingDocumentId:data.existingDocumentId||null,deliberateNewVersion:form.elements.deliberateNewVersion.checked,confirmedNoPersonalData:form.elements.confirmedNoPersonalData.checked,files:picked.map(({file,folder})=>({name:file.name,size:file.size,folder}))});$('transfer-progress').innerHTML=files.map((f,i)=>`<div class="progress-line" id="progress-${i}"><b>${esc([picked[i].folder,f.name].filter(Boolean).join('/'))}</b><progress max="1" value="0"></progress><span>Queued</span></div>`).join('');}
-    for(let i=0;i<files.length;i++){if(cancelled)break;if(['Uploaded','Duplicate','Quarantined','Rejected'].includes(transfer.files[i].state))continue;try{const result=await uploadOne(files[i],transfer.id,i);transfer.files[i]=result;$(`progress-${i}`).querySelector('span').textContent=`${result.state} · ${result.message}`;}catch(err){transfer.files[i].state='Failed';$(`progress-${i}`).querySelector('span').textContent=err.message;}}
-    if(isStaff()&&$('extract-upload').checked){for(const f of transfer.files.filter(f=>f.state==='Uploaded'&&f.versionId)){try{await api(`/versions/${f.versionId}/import`,'POST',{});}catch(err){$('message').textContent='Upload saved. Extraction needs attention: '+err.message;}}}
-    await loadWorkspace();$('upload-error').textContent=transfer.files.some(f=>f.state==='Failed')?'Some transfers failed. Click Retry failed transfers with this same selection.':'Receipts saved. Uploaded evidence remains unverified.';$('start-upload').textContent='Retry failed transfers';
-  }catch(err){$('upload-error').textContent=err.message;}finally{$('start-upload').disabled=false;activeXhr=null;}};
-  function selectFiles(items) {
+  let pickedDirectories=[], uploadBatches=[];
+  function openUpload(category){uploadBatches=[];pickedDirectories=[];$('upload-destination').textContent='Destination: All files'+(currentFolder?' / '+currentFolder:'');picked=[];$('selection-count').textContent='';$('start-upload').textContent='Upload files';$('upload-form').reset();$('upload-form').elements.category.value=category;$('upload-error').textContent='';$('transfer-progress').innerHTML='';$('start-upload').disabled=false;$('upload-limits').textContent=`Per file ${size(session.limits.fileLimitBytes)} · per batch ${size(session.limits.batchLimitBytes)} · up to ${session.limits.batchFileLimit} files.`;transfer=null;cancelled=false;$('upload-dialog').showModal();}
+  function uploadOne(file,id,index,row){return new Promise((resolve,reject)=>{const xhr=new XMLHttpRequest();activeXhr=xhr;xhr.open('POST',endpoint(`/uploads/${id}/${index}`));xhr.setRequestHeader('X-CSRF-Token',session.csrf);xhr.setRequestHeader('Content-Type','application/octet-stream');xhr.upload.onprogress=e=>{const line=$(`progress-${row}`);if(line&&e.lengthComputable)line.querySelector('progress').value=e.loaded/e.total;};xhr.onload=()=>{let data;try{data=JSON.parse(xhr.responseText);}catch{reject(Error('Transfer response unavailable; refresh receipts before retrying.'));return;}if(xhr.status>=200&&xhr.status<300)resolve(data);else reject(Error(data.error||'Transfer failed; retry this file.'));};xhr.onerror=()=>reject(Error('Connection lost. Successful files remain saved; retry failed transfers.'));xhr.onabort=()=>reject(Error('Transfer cancelled.'));xhr.send(file);});}
+  $('upload-form').onsubmit=async e=>{e.preventDefault();$('upload-error').textContent='';const form=e.target,tenantId=selectedTenant,scopeId=scope(),dialog=$('upload-dialog'),close=form.querySelector('[data-close]');const files=picked.map(item=>item.file);if(!files.length&&!pickedDirectories.length){$('upload-error').textContent='Choose files to upload.';return;}$('start-upload').disabled=true;cancelled=false;close.disabled=true;dialog.oncancel=event=>event.preventDefault();try{
+    for(const path of pickedDirectories){
+      const split=path.lastIndexOf('/');
+      await api(`/tenants/${tenantId}/folders`,'POST',{scopeId,parent:split<0?'':path.slice(0,split),name:path.slice(split+1)});
+    }
+    if(!files.length){await loadWorkspace();$('upload-error').textContent='Folders saved.';return;}
+    const data=formData(form);
+    if(data.existingDocumentId && picked.length!==1)throw Error('Select one file when replacing a document.');
+    if(!uploadBatches.length){
+      let batch,bytes=0;
+      for(const [row,item] of picked.entries()){
+        if(!batch || batch.items.length>=session.limits.batchFileLimit || bytes+item.file.size>session.limits.batchLimitBytes){
+          batch={start:row,items:[],receipt:null};uploadBatches.push(batch);bytes=0;
+        }
+        batch.items.push(item);bytes+=item.file.size;
+      }
+      $('transfer-progress').innerHTML=picked.map(({file,folder},i)=>`<div class="progress-line" id="progress-${i}"><b>${esc([folder,file.name].filter(Boolean).join('/'))}</b><progress max="1" value="0"></progress><span>Queued</span></div>`).join('');
+    }
+    for(const batch of uploadBatches){
+      if(cancelled)break;
+      batch.receipt??=await api('/uploads/prepare','POST',{tenantId,scopeId,categoryIds:data.category?[data.category]:[],propertyIds:[],reportingPeriod:data.reportingPeriod,documentDate:data.documentDate,coverage:data.coverage,notes:data.notes,existingDocumentId:data.existingDocumentId||null,deliberateNewVersion:form.elements.deliberateNewVersion.checked,confirmedNoPersonalData:form.elements.confirmedNoPersonalData.checked,files:batch.items.map(({file,folder})=>({name:file.name,size:file.size,folder}))});
+      transfer=batch.receipt;
+      for(const [i,{file}] of batch.items.entries()){
+        if(cancelled)break;
+        if(['Uploaded','Duplicate','Quarantined','Rejected'].includes(batch.receipt.files[i].state))continue;
+        const row=batch.start+i,line=$(`progress-${row}`).querySelector('span');
+        try{
+          const result=await uploadOne(file,batch.receipt.id,i,row);
+          batch.receipt.files[i]=result;line.textContent=result.state+' · '+result.message;
+          if(isStaff()&&$('extract-upload').checked&&result.state==='Uploaded'&&result.versionId){
+            try{await api(`/versions/${result.versionId}/import`,'POST',{});}catch(err){line.textContent+=' · Extraction needs attention: '+err.message;}
+          }
+        }catch(err){batch.receipt.files[i].state='Failed';line.textContent=err.message;}
+      }
+    }
+    await loadWorkspace();
+    const failed=uploadBatches.some(b=>b.receipt?.files.some(f=>f.state==='Failed'));
+    $('upload-error').textContent=cancelled?'Upload cancelled.':failed?'Some transfers failed. Retry with this selection.':'Receipts saved. Uploaded evidence remains unverified.';
+    $('start-upload').textContent='Retry failed transfers';
+  }catch(err){$('upload-error').textContent=err.message;}finally{$('start-upload').disabled=false;activeXhr=null;close.disabled=false;dialog.oncancel=null;}};
+  function selectFiles(items, directories=[]) {
     if($('start-upload').disabled)return;
+    uploadBatches=[];
+    pickedDirectories=directories.map(path=>[currentFolder,path].filter(Boolean).join('/'));
     const supported = items.filter(({file})=>file.size>0 && /\.(pdf|xlsx?|csv|docx?)$/i.test(file.name));
     picked = supported.map(({file,folder})=>({file,folder:[currentFolder,folder].filter(Boolean).join('/')}));
     transfer = null;
     $('start-upload').textContent='Upload files';
     const accepted = new Set(supported);
     const skipped = items.filter(item=>!accepted.has(item));
-    $('selection-count').textContent=`${supported.length} files selected`+(skipped.length?` · Skipped empty or unsupported files: ${skipped.map(i=>i.file.name).join(', ')}`:'');
+    $('selection-count').textContent=`${supported.length} files selected`+(directories.length?` · ${directories.length} empty folders`:'')+(skipped.length?` · Skipped empty or unsupported files: ${skipped.map(i=>i.file.name).join(', ')}`:'');
   }
   $('upload-files').onchange=e=>selectFiles(Array.from(e.target.files,file=>({file,folder:''})));
   $('directory-input').onchange=e=>selectFiles(Array.from(e.target.files,file=>({file,folder:file.webkitRelativePath.split('/').slice(0,-1).join('/')})));
-  async function collectEntry(entry,folder,items) {
+  async function collectEntry(entry,folder,items,empty) {
     if(entry.isFile){const file=await new Promise((ok,fail)=>entry.file(ok,fail));items.push({file,folder});return;}
     const reader=entry.createReader(), path=[folder,entry.name].filter(Boolean).join('/');
+    let hasChildren=false;
     for(;;){const children=await new Promise((ok,fail)=>reader.readEntries(ok,fail));if(!children.length)break;
-      for(const child of children)await collectEntry(child,path,items);
+      hasChildren=true;for(const child of children)await collectEntry(child,path,items,empty);
     }
+    if(!hasChildren)empty.push(path);
   }
   $('cancel-upload').onclick=()=>run(async()=>{cancelled=true;activeXhr?.abort();if(transfer)await api(`/uploads/${transfer.id}/cancel`,'POST',{});transfer=null;await loadWorkspace();});
   for(const drop of [$('dropzone'),$('file-drop')]){
@@ -163,13 +203,36 @@
       const files=Array.from(e.dataTransfer.files);
       if(drop.id==='file-drop')openUpload('');
       if($('start-upload').disabled)return;
-      try {const items=[];for(const entry of entries)await collectEntry(entry,'',items);
-        selectFiles(entries.length?items:files.map(file=>({file,folder:''})));
+      try {const items=[],empty=[];for(const entry of entries)await collectEntry(entry,'',items,empty);
+        selectFiles(entries.length?items:files.map(file=>({file,folder:''})),empty);
       }catch{selectFiles([]);$('upload-error').textContent='Folder could not be read. Use the folder picker in the upload dialog.';}
     };
   }
   for(const id of ['folder-nav','subfolders'])$(id).onclick=e=>{
     const button=e.target.closest('[data-folder]');if(button){currentFolder=button.dataset.folder;renderDocuments();}
+  };
+  $('download-current').onclick=()=>run(()=>downloadFolder(currentFolder));
+  $('download-all').onclick=()=>run(()=>downloadFolder(''));
+  function downloadFolder(folder){
+    const query=new URLSearchParams({scope:scope(),folder});
+    return download(`/tenants/${selectedTenant}/folder-download?${query}`,(folder.split('/').pop()||'All files')+'.zip');
+  }
+  $('upload-directory').onclick=async()=>{
+    openUpload('');
+    if(!window.showDirectoryPicker){$('directory-input').click();return;}
+    try{
+      const root=await window.showDirectoryPicker({mode:'read'}), items=[], empty=[];
+      async function visit(directory,path){
+        let children=0;
+        for await(const item of directory.values()){
+          children++;
+          if(item.kind==='directory')await visit(item,path+'/'+item.name);
+          else items.push({file:await item.getFile(),folder:path});
+        }
+        if(!children)empty.push(path);
+      }
+      await visit(root,root.name);selectFiles(items,empty);
+    }catch(err){if(err.name!=='AbortError')$('upload-error').textContent='Use the folder picker below or drop the folder here.';}
   };
   $('import-directory').onclick=()=>$('directory-input').click();
   $('add-directory').onclick=()=>{

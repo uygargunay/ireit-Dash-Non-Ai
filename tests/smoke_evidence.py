@@ -366,6 +366,20 @@ def main():
             check(all(x["state"] in ("Uploaded", "Duplicate") for x in results), "One category accepts 20 mixed PDF/XLSX/DOCX files")
             w = workspace(ca, a)
             check(len(w["receipts"][0]["files"]) == 20 and all(v["validation"] == "Unreviewed" for v in w["versions"]), "Returning to workspace retains receipts; uploads are never auto-verified")
+            folder_api=f"/api/evidence/tenants/{a['id']}"
+            ca.call(folder_api+"/folders", {"scopeId":"organization","parent":"Intake/FY24","name":"Empty"})
+            contents=b"Metric,Amount\nHousing,12\n"
+            locations=["Intake/FY24", "Intake/FY25"]
+            reservation=ca.call("/api/evidence/uploads/prepare",{"tenantId":a["id"],"scopeId":"organization","categoryIds":[],"coverage":"Partial","confirmedNoPersonalData":True,"files":[{"folder":path,"name":"report.csv","size":len(contents)} for path in locations]})
+            for i in range(2):
+                ca.call(f"/api/evidence/uploads/{reservation['id']}/{i}",contents)
+            url=folder_api+"/folder-download?scope=organization"
+            cb.call(url, status=404)
+            for suffix in ["&folder=Intake",""]:
+                with zipfile.ZipFile(io.BytesIO(ca.call(url+suffix,raw=True))) as z:
+                    check("Intake/FY24/Empty/" in z.namelist() and all(z.read(path+"/report.csv")==contents for path in locations), "ZIP preserves folder names, empty directories and identical files in distinct paths")
+            with zipfile.ZipFile(io.BytesIO(ca.call(url+"&folder=Intake/FY24",raw=True))) as z:
+                check(set(z.namelist())=={"FY24/","FY24/Empty/","FY24/report.csv"}, "Nested folder downloads start at the selected folder")
             retry_data=b'%PDF-1.4\nRETRY SYNTHETIC\n%%EOF'
             partial=prepare(ca,a,[('retry.pdf',retry_data),('invalid.pdf',b'wrong signature')])
             first=ca.call(f"/api/evidence/uploads/{partial['id']}/0",retry_data[:-3])

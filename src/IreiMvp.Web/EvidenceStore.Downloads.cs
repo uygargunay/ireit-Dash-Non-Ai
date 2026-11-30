@@ -4,9 +4,50 @@ using System.Text;
 
 namespace IreiMvp.Web;
 public sealed record EvidenceDownloadRequest(string TenantId, string[] VersionIds, string CategoryId, string PropertyId, string ReportingPeriod, bool Archive);
-public sealed record EvidenceDownloadPayload(string TenantId, bool Archive, EvidenceDocument[] Documents, EvidenceVersion[] Versions);
+public sealed record EvidenceDownloadPayload(string TenantId, bool Archive, EvidenceDocument[] Documents, EvidenceVersion[] Versions, string[]? Folders = null, string Prefix = "");
 public sealed partial class EvidenceStore
 {
+    public Task<EvidenceDownloadPayload> FolderDownload(EvidenceUser actor, string tenant, string scope, string folder, CancellationToken ct) => Transaction(s =>
+    {
+        var u = Actor(s, actor);
+        ScopeAllowed(Tenant(s, u, tenant), u, scope);
+        if (!ValidFolderPath(folder)) throw new InvalidDataException("Invalid folder path.");
+        bool Inside(string path) => folder.Length == 0 || path == folder || path.StartsWith(folder + "/", StringComparison.Ordinal);
+        var docs = s.Documents.Where(d => d.TenantId == tenant && d.ScopeId == scope && d.SourceMode == "TemporaryUpload").ToArray();
+        var ids = docs.Select(d => d.Id).ToHashSet();
+        var versions = s.Versions.Where(v => ids.Contains(v.DocumentId)).GroupBy(v => v.DocumentId)
+            .Select(g => g.MaxBy(v => v.Number)!).Where(v => v.DeletedAt is null && Inside(v.Folder)).ToArray();
+        var folders = s.Folders.Where(f => f.TenantId == tenant && f.ScopeId == scope && Inside(f.Path)).Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
+        foreach (var v in versions)
+        {
+            if (v.Processing != "Accepted" || !File.Exists(BlobPath(tenant, v.Hash)))
+                throw new InvalidDataException($"Cannot download the full folder while {v.Name} is unavailable. Review the file status.");
+            if (v.Name.Length == 0 || v.Name.Contains('/') || !ValidFolderPath(v.Name) || !ValidFolderPath(v.Folder))
+                throw new InvalidDataException("A source has an invalid archive path.");
+            if (v.Folder.Length > 0) folders.Add(v.Folder);
+        }
+        if (folders.Count == 0 && versions.Length == 0) throw new InvalidDataException("This selection has no uploaded files or folders.");
+        var prefix = folder[..(folder.LastIndexOf('/') + 1)];
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var v in versions)
+        {
+            var path = v.Folder.Length == 0 ? v.Name : v.Folder + "/" + v.Name;
+            if (!paths.Add(path)) throw new InvalidDataException($"Multiple current files share the path {path}. Download them individually.");
+        }
+        foreach (var directory in folders.ToArray())
+        {
+            var parent = directory;
+            while (parent.LastIndexOf('/') is var slash && slash >= prefix.Length)
+            {
+                parent = parent[..slash];
+                folders.Add(parent);
+            }
+        }
+        if (folders.Any(f => !paths.Add(f))) throw new InvalidDataException("A file and folder share a name. Download a smaller selection.");
+        Audit(s, u, tenant, "Folder archive downloaded", scope, folder);
+        return new EvidenceDownloadPayload(tenant, true, Clone(docs), Clone(versions), folders.ToArray(), prefix);
+    }, ct);
+
     public Task<object> PrepareDownload(EvidenceUser actor, EvidenceDownloadRequest input, CancellationToken ct) => Transaction(s =>
     {
         var u = Actor(s, actor); Tenant(s, u, input.TenantId);
@@ -44,6 +85,19 @@ public sealed partial class EvidenceStore
         if (!payload.Archive)
         { var v = payload.Versions.Single(); var bytes = ReadBlob(payload.Documents.Single(d => d.Id == v.DocumentId), v); await output.WriteAsync(bytes, ct); return; }
         using var archive = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true);
+        if (payload.Folders is not null)
+        {
+            foreach (var folder in payload.Folders) archive.CreateEntry(folder[payload.Prefix.Length..] + "/");
+            var documents = payload.Documents.ToDictionary(d => d.Id);
+            foreach (var version in payload.Versions)
+            {
+                var folder = version.Folder[payload.Prefix.Length..];
+                var entry = archive.CreateEntry(folder.Length == 0 ? version.Name : folder + "/" + version.Name, CompressionLevel.Fastest);
+                await using var stream = entry.Open();
+                await stream.WriteAsync(ReadBlob(documents[version.DocumentId], version), ct);
+            }
+            return;
+        }
         var manifest = new StringBuilder("tenant_id,category_ids,property_ids,reporting_period,document_id,version_id,version_number,original_filename,archive_path,uploaded_at,sha256,status\r\n");
         foreach (var v in payload.Versions)
         {

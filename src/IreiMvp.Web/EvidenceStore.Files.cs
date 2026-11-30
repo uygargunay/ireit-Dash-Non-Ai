@@ -105,7 +105,7 @@ public sealed partial class EvidenceStore
             while ((count = await input.ReadAsync(buffer, ct)) > 0) { if (memory.Length + count > transfer.Size) throw new InvalidDataException("Transfer exceeded its reserved limit."); await memory.WriteAsync(buffer.AsMemory(0, count), ct); }
             if (memory.Length != transfer.Size) throw new InvalidDataException("Transfer incomplete; retry this file.");
             var data = memory.ToArray(); var hash = Convert.ToHexString(SHA256.HashData(data));
-            var duplicate = s.Versions.FirstOrDefault(v => v.Hash == hash && v.DeletedAt is null && s.Documents.Any(d => d.Id == v.DocumentId && d.TenantId == t.Id && d.ScopeId == r.ScopeId && Scope(u, t.Id, d.ScopeId)));
+            var duplicate = s.Versions.FirstOrDefault(v => v.Hash == hash && v.Folder == transfer.Folder && (transfer.Folder.Length == 0 || v.Name == transfer.Name) && v.DeletedAt is null && s.Documents.Any(d => d.Id == v.DocumentId && d.TenantId == t.Id && d.ScopeId == r.ScopeId && Scope(u, t.Id, d.ScopeId)));
             if (duplicate is not null && !r.DeliberateNewVersion && r.ExistingDocumentId is null)
             {
                 var d = Document(s, u, duplicate.DocumentId); s.DocumentHistory.Add(new(Clone(d), u.Id, DateTimeOffset.UtcNow));

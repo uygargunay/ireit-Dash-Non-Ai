@@ -67,6 +67,11 @@ function otp(secret, offset = 0) {
    await client.reload();
    await client.locator('#subfolders button').filter({hasText:'Financial records'}).click();
    await client.locator('#subfolders button').filter({hasText:require('node:path').basename(folder)}).click();
+   const downloaded=client.waitForEvent('download');
+   await client.locator('#download-current').click();
+   const zip=await downloaded;
+   assert.equal(zip.suggestedFilename(),require('node:path').basename(folder)+'.zip');
+   assert.equal(await zip.failure(),null);
    await client.locator('#subfolders button').filter({hasText:'2024'}).click();
    assert.equal(await client.locator('#document-table tbody tr').count(),1);
    await client.locator('#folder-nav button').first().click();

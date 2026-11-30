@@ -119,6 +119,12 @@ public static class EvidenceEndpoints
         g.MapGet("/tenants/{tenant}/facts.csv", async (string tenant, HttpContext c, EvidenceStore store, CancellationToken ct) => Results.File(await store.ExportFacts(User(c), tenant, ct), "text/csv", "validated-stage1-data.csv"));
         g.MapGet("/tenants/{tenant}/register.csv", async (string tenant, HttpContext c, EvidenceStore store, CancellationToken ct) => Results.File(await store.RegisterCsv(User(c), tenant, ct), "text/csv", "evidence-register.csv"));
         g.MapGet("/tenants/{tenant}/audit", async (string tenant, HttpContext c, EvidenceStore store, CancellationToken ct) => Results.Ok(await store.AuditLog(User(c), tenant, ct)));
+        g.MapGet("/tenants/{tenant}/folder-download", async (string tenant, string scope, string? folder, HttpContext c, EvidenceStore store, CancellationToken ct) =>
+        {
+            var payload = await store.FolderDownload(User(c), tenant, scope, folder ?? "", ct);
+            if (c.Features.Get<IHttpBodyControlFeature>() is { } control) control.AllowSynchronousIO = true;
+            return Results.Stream(stream => store.WriteDownload(payload, stream, ct), "application/zip", "evidence.zip");
+        });
         g.MapPost("/downloads", async (EvidenceDownloadRequest input, HttpContext c, EvidenceStore store, CancellationToken ct) => Results.Ok(await store.PrepareDownload(User(c), input, ct)));
         g.MapGet("/downloads/{token}", async (string token, HttpContext c, EvidenceStore store, CancellationToken ct) =>
         { var payload = await store.ConsumeDownload(User(c), token, ct); if (c.Features.Get<IHttpBodyControlFeature>() is { } control) control.AllowSynchronousIO = true;
