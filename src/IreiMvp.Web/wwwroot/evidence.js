@@ -65,6 +65,7 @@
     const all=$('select-visible-files');
     all.disabled=!choices.length;all.checked=count>0 && count===choices.length;
     all.indeterminate=count>0 && count<choices.length;
+    $('archive').disabled=!document.querySelector('#subfolders [data-folder-check]:checked, #document-table .source-check:checked');
     $('delete-selected').disabled=!count;
     $('delete-selected').textContent=isAdmin()?'Delete selected':'Request deletion of selected';
     $('files-selected-count').textContent=count+' selected for deletion';
@@ -359,7 +360,14 @@
   $('metadata-form').onsubmit=async e=>{e.preventDefault();try{const data=formData(e.target);data.categoryIds=split(data.categoryIds);data.propertyIds=new FormData(e.target).getAll('propertyIds');await api(`/documents/${editingDocument}`,'PUT',data);$('metadata-dialog').close();await loadWorkspace();}catch(err){$('metadata-error').textContent=err.message;}};
   function openFact(prior){const form=$('fact-form');form.reset();if(prior){for(const key of ['documentVersionId','propertyId','metricCode','value','textValue','unit','currency','period','asOfDate','basis','locator','certainty'])if(form.elements[key])form.elements[key].value=prior[key]??'';form.elements.supersedesId.value=prior.id;}else form.elements.supersedesId.value='';$('fact-error').textContent='';$('fact-dialog').showModal();}
   $('add-fact').onclick=()=>openFact();$('fact-form').onsubmit=async e=>{e.preventDefault();try{const data=formData(e.target);data.value=data.value===''?null:data.value;data.supersedesId=data.supersedesId||null;if(data.supersedesId){const prior=workspace.facts.find(f=>f.id===data.supersedesId);data.suggestedProperty='';data.sourceLabel=prior?.sourceLabel||'';}await api(`/tenants/${selectedTenant}/facts`,'POST',data);$('fact-dialog').close();await loadWorkspace();}catch(err){$('fact-error').textContent=err.message;}};
-  $('archive').onclick=()=>run(()=>prepareDownload([...document.querySelectorAll('.source-check:checked')].map(c=>c.value),true));$('register').onclick=()=>run(()=>download(`/tenants/${selectedTenant}/register.csv`,'evidence-register.csv'));$('export-facts').onclick=()=>run(()=>download(`/tenants/${selectedTenant}/facts.csv`,'validated-stage1-data.csv'));
+  $('archive').onclick=()=>run(async()=>{
+    const folders=[...$('subfolders').querySelectorAll('[data-folder-check]:checked')].map(box=>box.value);
+    const selected=new Set([...$('document-table').querySelectorAll('.source-check:checked')].map(box=>box.value));
+    const files=workspace.versions.filter(v=>selected.has(v.id) && !folders.some(path=>v.folder===path || v.folder?.startsWith(path+'/')));
+    for(const path of folders)await downloadFolder(path);
+    if(files.length)await prepareDownload(files.map(v=>v.id),true);
+  });
+  $('register').onclick=()=>run(()=>download(`/tenants/${selectedTenant}/register.csv`,'evidence-register.csv'));$('export-facts').onclick=()=>run(()=>download(`/tenants/${selectedTenant}/facts.csv`,'validated-stage1-data.csv'));
   $('reference').onsubmit=e=>{e.preventDefault();run(async()=>{await api(`/tenants/${selectedTenant}/references`,'POST',{...formData(e.target),scope:scope()});e.target.reset();await loadWorkspace();});};
   $('property-form').onsubmit=e=>{e.preventDefault();run(async()=>{await api(`/tenants/${selectedTenant}/properties`,'POST',{...formData(e.target),scopeId:scope()});e.target.reset();await loadWorkspace();});};
   $('issue-form').onsubmit=e=>{e.preventDefault();run(async()=>{await api(`/tenants/${selectedTenant}/issues`,'POST',{...formData(e.target),scopeId:scope()});e.target.reset();await loadWorkspace();});};

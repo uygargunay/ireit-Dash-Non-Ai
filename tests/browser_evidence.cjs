@@ -109,6 +109,11 @@ function otp(secret, offset = 0) {
  await admin.locator('#folder-nav').getByText('Empty cleanup').waitFor();
  await admin.locator('#folder-nav button').first().click();
  await admin.getByRole('checkbox',{name:'Select folder Empty cleanup',exact:true}).check();
+ const selectedDownload=admin.waitForEvent('download');
+ await admin.locator('#archive').click();
+ const selectedZip=await selectedDownload;
+ assert.equal(selectedZip.suggestedFilename(),'Empty cleanup.zip');
+ assert.equal(await selectedZip.failure(),null);
  await admin.locator('#delete-selected').click();
  assert.match(await admin.locator('#file-delete-target').innerText(),/Empty cleanup/);
  await admin.locator('#file-delete-form [name=reason]').fill('Synthetic cleanup');
